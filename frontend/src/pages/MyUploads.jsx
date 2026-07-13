@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import "../styles/Notes.css";
+import EditNoteModal from "../components/EditNoteModal/EditNoteModal";
 
 function MyUploads() {
   const [notes, setNotes] = useState([]);
@@ -8,6 +9,7 @@ function MyUploads() {
   const [userEmail, setUserEmail] = useState("");
 
   const apiBaseUrl = "http://127.0.0.1:5000";
+  const [editNote, setEditNote] = useState(null);
 
   const getPdfUrl = (filename) => `${apiBaseUrl}/uploads/${filename}`;
 
@@ -69,33 +71,7 @@ function MyUploads() {
   };
 
   const handleEdit = (note) => {
-    const title = window.prompt("Edit title", note.title);
-    if (title === null) return;
-
-    const subject = window.prompt("Edit subject", note.subject);
-    if (subject === null) return;
-
-    const college = window.prompt("Edit college", note.college);
-    if (college === null) return;
-
-    const department = window.prompt("Edit department", note.department);
-    if (department === null) return;
-
-    const semester = window.prompt("Edit semester", note.semester);
-    if (semester === null) return;
-
-    const localConfirm = window.confirm("Save changes to this note?");
-    if (!localConfirm) return;
-
-    updateNote({
-      id: note.id,
-      title: title.trim(),
-      subject: subject.trim(),
-      college: college.trim(),
-      department: department.trim(),
-      semester: semester.trim(),
-      description: note.description,
-    });
+    setEditNote(note);
   };
 
   const updateNote = async (noteData) => {
@@ -192,6 +168,16 @@ function MyUploads() {
           </article>
         ))}
       </section>
+      {editNote && (
+        <EditNoteModal
+          note={editNote}
+          onClose={() => setEditNote(null)}
+          onSaved={(updated) => {
+            setNotes((prev) => prev.map((n) => (n.id === updated.id ? { ...n, ...updated } : n)));
+            setEditNote(null);
+          }}
+        />
+      )}
     </div>
   );
 }

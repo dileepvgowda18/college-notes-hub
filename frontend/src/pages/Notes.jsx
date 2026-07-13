@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import "../styles/Notes.css";
+import EditNoteModal from "../components/EditNoteModal/EditNoteModal";
 
 function Notes() {
   const [notes, setNotes] = useState([]);
@@ -12,6 +13,25 @@ function Notes() {
   const [subject, setSubject] = useState("All");
   const [sortBy, setSortBy] = useState("Newest");
   const apiBaseUrl = "http://127.0.0.1:5000";
+  const [editNote, setEditNote] = useState(null);
+
+  const handleDelete = async (noteId) => {
+    const confirmDelete = window.confirm("Are you sure you want to delete this note?");
+    if (!confirmDelete) return;
+
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/notes/${noteId}`, {
+        method: "DELETE",
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "Delete failed.");
+      }
+      setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    } catch (err) {
+      setError(err.message || "Unable to delete note.");
+    }
+  };
 
   const resetFilters = () => {
     setSearch("");
@@ -196,10 +216,32 @@ function Notes() {
               >
                 Download PDF
               </button>
+              <button
+                type="button"
+                className="note-action note-action--secondary"
+                onClick={() => handleDelete(note.id)}
+              >
+                Delete
+              </button>
+              <button
+                type="button"
+                className="note-action"
+                onClick={() => setEditNote(note)}
+              >
+                Edit
+              </button>
             </div>
           </article>
         ))}
       </section>
+
+      {editNote && (
+        <EditNoteModal
+          note={editNote}
+          onClose={() => setEditNote(null)}
+          onSaved={(updated) => setNotes((prev) => prev.map((n) => (n.id === updated.id ? { ...n, ...updated } : n)))}
+        />
+      )}
     </div>
   );
 }
