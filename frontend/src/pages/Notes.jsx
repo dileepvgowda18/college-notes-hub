@@ -1,0 +1,207 @@
+import { useEffect, useState } from "react";
+import "../styles/Notes.css";
+
+function Notes() {
+  const [notes, setNotes] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+  const [college, setCollege] = useState("All");
+  const [department, setDepartment] = useState("All");
+  const [semester, setSemester] = useState("All");
+  const [subject, setSubject] = useState("All");
+  const [sortBy, setSortBy] = useState("Newest");
+  const apiBaseUrl = "http://127.0.0.1:5000";
+
+  const resetFilters = () => {
+    setSearch("");
+    setCollege("All");
+    setDepartment("All");
+    setSemester("All");
+    setSubject("All");
+  };
+
+  const getPdfUrl = (filename) => `${apiBaseUrl}/uploads/${filename}`;
+
+  const openPdf = (filename) => {
+    window.open(getPdfUrl(filename), "_blank", "noopener,noreferrer");
+  };
+
+  const downloadPdf = (filename) => {
+    const anchor = document.createElement("a");
+    anchor.href = getPdfUrl(filename);
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  };
+
+  useEffect(() => {
+    const fetchNotes = async () => {
+      try {
+        const response = await fetch("http://127.0.0.1:5000/api/notes");
+
+        if (!response.ok) {
+          throw new Error("Failed to load notes");
+        }
+
+        const data = await response.json();
+        setNotes(data || []);
+      } catch (err) {
+        setError(err.message || "Unable to load notes");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchNotes();
+  }, []);
+
+  const filteredNotes = [...notes]
+    .filter((note) => {
+      const query = search.toLowerCase().trim();
+      const matchesSearch =
+        query === "" ||
+        note.title.toLowerCase().includes(query) ||
+        note.subject.toLowerCase().includes(query) ||
+        note.college.toLowerCase().includes(query) ||
+        note.department.toLowerCase().includes(query) ||
+        note.semester.toString().toLowerCase().includes(query);
+      const matchesCollege = college === "All" || note.college === college;
+      const matchesDepartment = department === "All" || note.department === department;
+      const matchesSemester = semester === "All" || note.semester === semester;
+      const matchesSubject = subject === "All" || note.subject === subject;
+
+      return matchesSearch && matchesCollege && matchesDepartment && matchesSemester && matchesSubject;
+    })
+    .sort((a, b) => {
+      if (sortBy === "Newest") {
+        return b.id - a.id;
+      }
+      return a.title.localeCompare(b.title);
+    });
+
+  return (
+    <div className="notes-page">
+      <section className="notes-hero">
+        <div className="notes-hero__content">
+          <span className="notes-pill">Academic resources</span>
+          <h1>Find quality notes for every subject.</h1>
+          <p>Browse trusted study material from your college community and download what you need in seconds.</p>
+        </div>
+      </section>
+
+      <section className="notes-toolbar">
+        <div className="notes-toolbar__top">
+          <div className="notes-toolbar__search">
+            <input
+              type="text"
+              placeholder="Search notes by title, subject, college, department, or semester"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+
+          <button
+            type="button"
+            className="notes-toolbar__reset"
+            onClick={resetFilters}
+          >
+            Reset Filters
+          </button>
+        </div>
+
+        <div className="notes-toolbar__filters">
+          <select value={college} onChange={(e) => setCollege(e.target.value)}>
+            <option value="All">All Colleges</option>
+            {Array.from(new Set(notes.map((note) => note.college))).map((collegeOption) => (
+              <option key={collegeOption} value={collegeOption}>
+                {collegeOption}
+              </option>
+            ))}
+          </select>
+
+          <select value={department} onChange={(e) => setDepartment(e.target.value)}>
+            <option value="All">All Departments</option>
+            {Array.from(new Set(notes.map((note) => note.department))).map((dept) => (
+              <option key={dept} value={dept}>
+                {dept}
+              </option>
+            ))}
+          </select>
+
+          <select value={semester} onChange={(e) => setSemester(e.target.value)}>
+            <option value="All">All Semesters</option>
+            {Array.from(new Set(notes.map((note) => note.semester))).map((sem) => (
+              <option key={sem} value={sem}>
+                Semester {sem}
+              </option>
+            ))}
+          </select>
+
+          <select value={subject} onChange={(e) => setSubject(e.target.value)}>
+            <option value="All">All Subjects</option>
+            {Array.from(new Set(notes.map((note) => note.subject))).map((subj) => (
+              <option key={subj} value={subj}>
+                {subj}
+              </option>
+            ))}
+          </select>
+
+          <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
+            <option value="Newest">Newest</option>
+            <option value="Alphabetical">Alphabetical</option>
+          </select>
+        </div>
+      </section>
+
+      {loading && <p className="notes-state">Loading notes...</p>}
+      {error && <p className="notes-state notes-state--error">{error}</p>}
+
+      {!loading && !error && filteredNotes.length === 0 && (
+        <p className="notes-state">No matching notes found.</p>
+      )}
+
+      <section className="notes-grid">
+        {filteredNotes.map((note) => (
+          <article className="note-card" key={note.id}>
+            <div className="note-card__top">
+              <div className="note-icon">📄</div>
+              <span className="note-badge">{note.department}</span>
+            </div>
+
+            <h3>{note.title}</h3>
+            <p className="note-description">{note.description}</p>
+
+            <div className="note-meta">
+              <span><strong>College:</strong> {note.college}</span>
+              <span><strong>Department:</strong> {note.department}</span>
+              <span><strong>Semester:</strong> {note.semester}</span>
+              <span><strong>Subject:</strong> {note.subject}</span>
+              <span><strong>Uploaded:</strong> {note.upload_date || note.uploadDate}</span>
+            </div>
+
+            <div className="note-actions">
+              <button
+                type="button"
+                className="note-action note-action--primary"
+                onClick={() => openPdf(note.filename)}
+              >
+                View PDF
+              </button>
+              <button
+                type="button"
+                className="note-action note-action--secondary"
+                onClick={() => downloadPdf(note.filename)}
+              >
+                Download PDF
+              </button>
+            </div>
+          </article>
+        ))}
+      </section>
+    </div>
+  );
+}
+
+export default Notes;
