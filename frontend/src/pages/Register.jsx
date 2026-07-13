@@ -6,14 +6,12 @@ function Register() {
   const [formData, setFormData] = useState({
     name: "",
     email: "",
-    otp: "",
     college: "",
     department: "",
     semester: "",
     password: "",
     confirmPassword: "",
   });
-  const [showOtp, setShowOtp] = useState(false);
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState("");
 
@@ -26,7 +24,7 @@ function Register() {
     }
   };
 
-  const handleVerifyEmail = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const nextErrors = {};
 
@@ -38,32 +36,6 @@ function Register() {
       nextErrors.email = "Email address is required.";
     } else if (!/\S+@\S+\.\S+/.test(formData.email)) {
       nextErrors.email = "Enter a valid email address.";
-    }
-
-    setErrors(nextErrors);
-
-    if (Object.keys(nextErrors).length === 0) {
-      setShowOtp(true);
-      setMessage("Verification code has been sent to your email.");
-    }
-  };
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    const nextErrors = {};
-
-    if (!formData.name.trim()) {
-      nextErrors.name = "Full name is required.";
-    }
-
-    if (!formData.email.trim()) {
-      nextErrors.email = "Email address is required.";
-    } else if (!/\S+@\S+\.\S+/.test(formData.email)) {
-      nextErrors.email = "Enter a valid email address.";
-    }
-
-    if (!showOtp || !formData.otp.trim()) {
-      nextErrors.otp = "OTP is required before account creation.";
     }
 
     if (!formData.college.trim()) {
@@ -91,8 +63,29 @@ function Register() {
     setErrors(nextErrors);
 
     if (Object.keys(nextErrors).length === 0) {
-      window.localStorage.setItem("userEmail", formData.email.trim());
-      setMessage("Account created successfully.");
+      try {
+        const resp = await fetch("http://127.0.0.1:5000/api/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: formData.name.trim(),
+            email: formData.email.trim(),
+            password: formData.password,
+          }),
+        });
+
+        const result = await resp.json();
+        if (!resp.ok || !result.success) {
+          setMessage("");
+          setErrors({ form: result.message || "Registration failed" });
+          return;
+        }
+
+        window.localStorage.setItem("userEmail", formData.email.trim());
+        setMessage(result.message || "Account created successfully.");
+      } catch (err) {
+        setErrors({ form: err.message || "Registration failed" });
+      }
     }
   };
 
@@ -133,26 +126,6 @@ function Register() {
             />
             {errors.email && <span className="auth-error">{errors.email}</span>}
           </div>
-
-          <button className="auth-button auth-button--secondary" type="button" onClick={handleVerifyEmail}>
-            Verify Email
-          </button>
-
-          {showOtp && (
-            <div className="auth-field">
-              <label className="auth-label" htmlFor="otp">OTP</label>
-              <input
-                id="otp"
-                className="auth-input"
-                name="otp"
-                type="text"
-                placeholder="Enter the OTP sent to your email"
-                value={formData.otp}
-                onChange={handleChange}
-              />
-              {errors.otp && <span className="auth-error">{errors.otp}</span>}
-            </div>
-          )}
 
           <div className="auth-field">
             <label className="auth-label" htmlFor="college">College name</label>
@@ -224,6 +197,7 @@ function Register() {
           </div>
 
           {message && <p className="auth-success">{message}</p>}
+          {errors.form && <p className="auth-error">{errors.form}</p>}
 
           <button className="auth-button" type="submit">
             Create Account

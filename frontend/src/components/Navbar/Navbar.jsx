@@ -1,20 +1,20 @@
 import { useState } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 import "./Navbar.css";
-
-const navigationItems = [
-  { label: "Home", to: "/" },
-  { label: "Notes", to: "/notes" },
-  { label: "My Uploads", to: "/my-uploads" },
-  { label: "Assignments", to: "/assignments" },
-  { label: "Question Papers", to: "/question-papers" },
-  { label: "Upload", to: "/upload" },
-];
+import { useAuth } from "../../context/AuthContext";
 
 function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
 
   const closeMenu = () => setMenuOpen(false);
+
+  const handleLogout = () => {
+    logout();
+    closeMenu();
+    navigate("/");
+  };
 
   return (
     <header className="navbar">
@@ -40,38 +40,55 @@ function Navbar() {
       <div className={`navbar-menu ${menuOpen ? "active" : ""}`}>
         <nav className="navbar-nav" aria-label="Primary navigation">
           <ul className="navbar-links">
-            {navigationItems.map((item) => (
-              <li key={item.to}>
-                <NavLink
-                  to={item.to}
-                  end={item.to === "/"}
-                  className={({ isActive }) =>
-                    `navbar-link${isActive ? " active" : ""}`
-                  }
-                  onClick={closeMenu}
-                >
-                  {item.label}
-                </NavLink>
-              </li>
-            ))}
+            <li>
+              <NavLink to="/" end className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
+                Home
+              </NavLink>
+            </li>
+            <li>
+              <NavLink to="/notes" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
+                Notes
+              </NavLink>
+            </li>
+            {user ? (
+              <>
+                <li>
+                  <NavLink to="/upload" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
+                    Upload
+                  </NavLink>
+                </li>
+                <li>
+                  <NavLink to="/my-uploads" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
+                    My Uploads
+                  </NavLink>
+                </li>
+                <li>
+                  <NavLink to="/profile" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
+                    Profile
+                  </NavLink>
+                </li>
+              </>
+            ) : null}
           </ul>
         </nav>
 
         <div className="navbar-actions">
-          <NavLink
-            to="/login"
-            className="navbar-btn navbar-btn--outline"
-            onClick={closeMenu}
-          >
-            Login
-          </NavLink>
-          <NavLink
-            to="/register"
-            className="navbar-btn navbar-btn--primary"
-            onClick={closeMenu}
-          >
-            Register
-          </NavLink>
+          {!user ? (
+            <>
+              <NavLink to="/login" className="navbar-btn navbar-btn--outline" onClick={closeMenu}>
+                Login
+              </NavLink>
+              <NavLink to="/register" className="navbar-btn navbar-btn--primary" onClick={closeMenu}>
+                Register
+              </NavLink>
+            </>
+          ) : (
+            <>
+              <button className="navbar-btn navbar-btn--outline" onClick={handleLogout}>
+                Logout
+              </button>
+            </>
+          )}
         </div>
       </div>
     </header>

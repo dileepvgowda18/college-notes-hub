@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import Navbar from "./components/Navbar/Navbar";
+import { AuthProvider, RequireAuth } from "./context/AuthContext";
 
 import Home from "./pages/Home";
 import Notes from "./pages/Notes";
@@ -15,25 +16,48 @@ import NotFound from "./pages/NotFound";
 
 function App() {
   return (
-    <BrowserRouter>
-      <Navbar />
+    <AuthProvider>
+      <BrowserRouter>
+        <Navbar />
 
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/notes" element={<Notes />} />
-        <Route path="/my-uploads" element={<MyUploads />} />
-        <Route path="/assignments" element={<Assignments />} />
-        <Route path="/question-papers" element={<QuestionPapers />} />
-        <Route path="/upload" element={<Upload />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="/register" element={<Register />} />
-        <Route path="/forgot-password" element={<ForgotPassword />} />
-        <Route path="/profile" element={<Profile />} />
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/notes" element={<Notes />} />
+          <Route
+            path="/my-uploads"
+            element={
+              <RequireAuth>
+                <MyUploads />
+              </RequireAuth>
+            }
+          />
+          <Route path="/assignments" element={<Assignments />} />
+          <Route path="/question-papers" element={<QuestionPapers />} />
+          <Route
+            path="/upload"
+            element={
+              <RequireAuth>
+                <Upload />
+              </RequireAuth>
+            }
+          />
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route
+            path="/profile"
+            element={
+              <RequireAuth>
+                <Profile />
+              </RequireAuth>
+            }
+          />
 
-        {/* 404 Page */}
-        <Route path="*" element={<NotFound />} />
-      </Routes>
-    </BrowserRouter>
+          {/* 404 Page */}
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
   );
 }
 

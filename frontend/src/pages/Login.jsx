@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
 import "../styles/Auth.css";
 
 function Login() {
@@ -9,6 +10,10 @@ function Login() {
     remember: false,
   });
   const [errors, setErrors] = useState({});
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState("");
+  const navigate = useNavigate();
+  const { login } = useAuth();
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -39,7 +44,31 @@ function Login() {
     setErrors(nextErrors);
 
     if (Object.keys(nextErrors).length === 0) {
-      window.localStorage.setItem("userEmail", formData.email.trim());
+      // perform login against backend
+      (async () => {
+        setLoading(true);
+        setMessage("");
+        try {
+          const res = await fetch("http://127.0.0.1:5000/api/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: formData.email.trim().toLowerCase(), password: formData.password }),
+          });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            const user = { id: data.id, name: data.name, email: data.email };
+            login(user);
+            setMessage("Login successful.");
+            navigate("/");
+          } else {
+            setErrors((prev) => ({ ...prev, form: data.message || "Login failed" }));
+          }
+        } catch (err) {
+          setErrors((prev) => ({ ...prev, form: "Network error. Please try again." }));
+        } finally {
+          setLoading(false);
+        }
+      })();
     }
   };
 
@@ -53,6 +82,8 @@ function Login() {
         </div>
 
         <form className="auth-form" onSubmit={handleSubmit}>
+          {message && <p className="auth-success">{message}</p>}
+          {errors.form && <p className="auth-error">{errors.form}</p>}
           <div className="auth-field">
             <label className="auth-label" htmlFor="email">Email address</label>
             <input
@@ -91,8 +122,8 @@ function Login() {
             </Link>
           </div>
 
-          <button className="auth-button" type="submit">
-            Login
+          <button className="auth-button" type="submit" disabled={loading}>
+            {loading ? "Logging in..." : "Login"}
           </button>
         </form>
 
