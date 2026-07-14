@@ -242,17 +242,16 @@ def get_profile(email=None):
 
     profile_image = user["profile_image"] or user["avatar_filename"]
     profile = {
-        "id": user["id"],
         "name": user["name"],
         "email": user["email"],
-        "created_at": user["created_at"],
         "college": user["college"],
         "department": user["department"],
         "semester": user["semester"],
+        "created_at": user["created_at"],
         "profile_image": profile_image,
+        "total_uploaded_notes": total_uploads or 0,
         "total_downloads": user["total_downloads"] or 0,
         "total_views": user["total_views"] or 0,
-        "total_uploads": total_uploads or 0,
     }
 
     return jsonify({"success": True, "profile": profile})
@@ -265,20 +264,16 @@ def update_profile(email=None):
     if not email:
         return jsonify({"success": False, "message": "Email is required"}), 400
 
-    if request.content_type and "multipart/form-data" in request.content_type:
-        data = request.form
-        profile_file = request.files.get("profile_image")
-    else:
-        data = request.get_json(silent=True) or {}
-        profile_file = None
-
-    name = (data.get("name") or "").strip()
+    data = request.get_json(silent=True) or {}
     college = (data.get("college") or "").strip()
     department = (data.get("department") or "").strip()
     semester = (data.get("semester") or "").strip()
 
-    if not name:
-        return jsonify({"success": False, "message": "Name is required"}), 400
+    if not college or not department or not semester:
+        return jsonify({
+            "success": False,
+            "message": "College, department and semester are required"
+        }), 400
 
     conn = sqlite3.connect(app.config["DB_PATH"])
     conn.row_factory = sqlite3.Row
@@ -287,30 +282,14 @@ def update_profile(email=None):
         conn.close()
         return jsonify({"success": False, "message": "User not found"}), 404
 
-    profile_image_filename = None
-    if profile_file and profile_file.filename:
-        original_name = profile_file.filename
-        name_part, ext = os.path.splitext(original_name)
-        timestamp = datetime.utcnow().strftime("%Y%m%d%H%M%S")
-        stored_name = f"{name_part}_{timestamp}{ext}" if ext else f"{name_part}_{timestamp}"
-        save_path = os.path.join(app.config["PROFILE_UPLOAD_FOLDER"], stored_name)
-        profile_file.save(save_path)
-        profile_image_filename = f"profile/{stored_name}"
-
-    if profile_image_filename:
-        conn.execute(
-            "UPDATE users SET name = ?, college = ?, department = ?, semester = ?, profile_image = ? WHERE email = ?",
-            (name, college, department, semester, profile_image_filename, email),
-        )
-    else:
-        conn.execute(
-            "UPDATE users SET name = ?, college = ?, department = ?, semester = ? WHERE email = ?",
-            (name, college, department, semester, email),
-        )
+    conn.execute(
+        "UPDATE users SET college = ?, department = ?, semester = ? WHERE email = ?",
+        (college, department, semester, email),
+    )
     conn.commit()
 
     updated = conn.execute(
-        "SELECT id, name, email, created_at, college, department, semester, profile_image, avatar_filename, total_downloads, total_views FROM users WHERE email = ?",
+        "SELECT name, email, created_at, college, department, semester, profile_image, avatar_filename, total_downloads, total_views FROM users WHERE email = ?",
         (email,),
     ).fetchone()
     total_uploads = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = ?", (email,)).fetchone()[0]
@@ -318,17 +297,16 @@ def update_profile(email=None):
 
     profile_image = updated["profile_image"] or updated["avatar_filename"]
     profile = {
-        "id": updated["id"],
         "name": updated["name"],
         "email": updated["email"],
-        "created_at": updated["created_at"],
         "college": updated["college"],
         "department": updated["department"],
         "semester": updated["semester"],
+        "created_at": updated["created_at"],
         "profile_image": profile_image,
+        "total_uploaded_notes": total_uploads or 0,
         "total_downloads": updated["total_downloads"] or 0,
         "total_views": updated["total_views"] or 0,
-        "total_uploads": total_uploads or 0,
     }
 
     return jsonify({"success": True, "profile": profile})
