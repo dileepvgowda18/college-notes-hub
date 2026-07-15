@@ -43,12 +43,9 @@ function Favorites() {
       }
     };
     load();
-    // fetch counts after initial load
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
   useEffect(() => { if (favorites.length) fetchCommentCounts(favorites); }, [favorites]);
-  }, [user]);
 
   const [ratingsMap, setRatingsMap] = useState({});
   const [myRatings, setMyRatings] = useState({});
@@ -56,13 +53,13 @@ function Favorites() {
   const [selectedNote, setSelectedNote] = useState(null);
   const [commentCounts, setCommentCounts] = useState({});
 
-  const fetchCommentCounts = async (notesList) => {
+  const fetchCommentCounts = async (arr) => {
     try {
-      const arr = notesList || favorites;
-      const promises = arr.map((n) => fetch(`${apiBaseUrl}/api/comments/${n.id}`).then((r) => r.json()).catch(() => null));
+      const list = arr || favorites;
+      const promises = list.map((n) => fetch(`${apiBaseUrl}/api/comments/${n.id}`).then((r) => r.json()).catch(() => null));
       const results = await Promise.all(promises);
       const map = {};
-      results.forEach((res, i) => { if (res && res.success) map[arr[i].id] = (res.comments || []).length; });
+      results.forEach((res, i) => { if (res && res.success) map[list[i].id] = (res.comments || []).length; });
       setCommentCounts(map);
     } catch (err) {}
   };
@@ -202,9 +199,7 @@ function Favorites() {
 
             <div className="note-actions">
               <button type="button" className="note-action note-action--primary" onClick={() => window.open(getPdfUrl(note.filename), "_blank", "noopener,noreferrer")}>View PDF</button>
-              <button type="button" className="note-action" onClick={() => { setSelectedNote(note); setCommentsOpen(true); }}>
-                Comments ({commentCounts[note.id] || 0})
-              </button>
+              <button type="button" className="note-action" onClick={() => { setSelectedNote(note); setCommentsOpen(true); }}>Comments ({commentCounts[note.id] || 0})</button>
               <button type="button" className="note-action note-action--secondary" onClick={() => {
                 const a = document.createElement('a');
                 a.href = getPdfUrl(note.filename);

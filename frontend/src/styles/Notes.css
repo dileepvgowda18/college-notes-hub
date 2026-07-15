@@ -251,12 +251,6 @@
   .note-actions {
     flex-direction: column;
   }
-
-/* Comments button in actions */
-.note-action.comments {
-  background: #f1f5f9;
-  color: #0f172a;
-}
 }
 
 /* Modal styles for edit note */

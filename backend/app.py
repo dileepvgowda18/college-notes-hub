@@ -97,22 +97,21 @@ def init_db():
         )
         """
     )
-        # Create comments table
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS comments (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                note_id INTEGER NOT NULL,
-                comment TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-            """
+    # Create comments table
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS comments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            note_id INTEGER NOT NULL,
+            user_email TEXT NOT NULL,
+            user_name TEXT NOT NULL,
+            comment TEXT NOT NULL,
+            created_at TEXT NOT NULL
         )
+        """
+    )
     conn.commit()
     conn.close()
-
-
 init_db()
 
 @app.route("/")
@@ -592,46 +591,43 @@ def get_my_ratings():
     return jsonify({"success": True, "ratings": ratings})
 
 
-# Comments APIs
+# Comments APIs (minimal safe implementation)
 @app.route("/api/comments", methods=["POST"])
 def post_comment():
     data = request.get_json(silent=True) or {}
-    user_id = data.get("user_id")
     note_id = data.get("note_id")
+    user_email = (data.get("user_email") or "").strip()
+    user_name = (data.get("user_name") or "").strip()
     comment = (data.get("comment") or "").strip()
 
-    if not user_id or not note_id or comment == "":
-        return jsonify({"success": False, "message": "user_id, note_id and non-empty comment are required"}), 400
+    if not note_id or not user_email or not user_name or comment == "":
+        return jsonify({"success": False, "message": "note_id, user_email, user_name and non-empty comment are required"}), 400
 
     conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-
-    user = conn.execute("SELECT id, name FROM users WHERE id = ?", (user_id,)).fetchone()
-    if user is None:
-        conn.close()
-        return jsonify({"success": False, "message": "User not found"}), 404
-
-    note = conn.execute("SELECT id FROM notes WHERE id = ?", (note_id,)).fetchone()
-    if note is None:
+    cur = conn.execute("SELECT id FROM notes WHERE id = ?", (note_id,)).fetchone()
+    if cur is None:
         conn.close()
         return jsonify({"success": False, "message": "Note not found"}), 404
 
     now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
-    cur = conn.execute("INSERT INTO comments (user_id, note_id, comment, created_at) VALUES (?, ?, ?, ?)", (user_id, note_id, comment, now))
+    res = conn.execute(
+        "INSERT INTO comments (note_id, user_email, user_name, comment, created_at) VALUES (?, ?, ?, ?, ?)",
+        (note_id, user_email, user_name, comment, now),
+    )
     conn.commit()
-    comment_id = cur.lastrowid
+    comment_id = res.lastrowid
     conn.close()
 
-    return jsonify({"success": True, "comment": {"id": comment_id, "user_id": user_id, "name": user[1], "note_id": note_id, "comment": comment, "created_at": now}}), 201
+    return jsonify({"success": True, "comment": {"id": comment_id, "note_id": note_id, "user_email": user_email, "user_name": user_name, "comment": comment, "created_at": now}}), 201
 
 
 @app.route("/api/comments/<int:note_id>", methods=["GET"])
-def get_comments_for_note(note_id):
+def get_comments(note_id):
     conn = sqlite3.connect(app.config["DB_PATH"])
     conn.row_factory = sqlite3.Row
     rows = conn.execute(
-        "SELECT c.id, c.user_id, u.name as user_name, c.comment, c.created_at FROM comments c JOIN users u ON u.id = c.user_id WHERE c.note_id = ? ORDER BY c.created_at DESC",
-        (note_id,)
+        "SELECT id, note_id, user_email, user_name, comment, created_at FROM comments WHERE note_id = ? ORDER BY created_at DESC",
+        (note_id,),
     ).fetchall()
     conn.close()
 
@@ -641,18 +637,18 @@ def get_comments_for_note(note_id):
 
 @app.route("/api/comments/<int:comment_id>", methods=["DELETE"])
 def delete_comment(comment_id):
-    user_id = request.args.get("user_id") or (request.get_json(silent=True) or {}).get("user_id")
-    if not user_id:
-        return jsonify({"success": False, "message": "user_id is required"}), 400
+    user_email = request.args.get("user_email") or (request.get_json(silent=True) or {}).get("user_email")
+    if not user_email:
+        return jsonify({"success": False, "message": "user_email is required"}), 400
 
     conn = sqlite3.connect(app.config["DB_PATH"])
     conn.row_factory = sqlite3.Row
-    row = conn.execute("SELECT user_id FROM comments WHERE id = ?", (comment_id,)).fetchone()
+    row = conn.execute("SELECT id, user_email FROM comments WHERE id = ?", (comment_id,)).fetchone()
     if row is None:
         conn.close()
         return jsonify({"success": False, "message": "Comment not found"}), 404
 
-    if str(row[0]) != str(user_id):
+    if str(row["user_email"]) != str(user_email):
         conn.close()
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 

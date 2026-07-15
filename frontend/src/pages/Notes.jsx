@@ -33,7 +33,9 @@ function Notes() {
       const map = {};
       results.forEach((res, i) => { if (res && res.success) map[notes[i].id] = (res.comments || []).length; });
       setCommentCounts(map);
-    } catch (err) {}
+    } catch (err) {
+      // ignore
+    }
   };
 
   useEffect(() => { if (notes.length) fetchCommentCounts(); }, [notes]);
@@ -431,17 +433,12 @@ function Notes() {
           onSaved={(updated) => setNotes((prev) => prev.map((n) => (n.id === updated.id ? { ...n, ...updated } : n)))}
         />
       )}
+      {commentsOpen && selectedNote && (
+        <CommentsModal note={selectedNote} apiBaseUrl={apiBaseUrl} onClose={() => setCommentsOpen(false)} onCommentChange={() => fetchCommentCounts()} />
+      )}
       {toast.visible && <div className="toast toast--show">{toast.message}</div>}
     </div>
   );
-      {commentsOpen && selectedNote && (
-        <CommentsModal
-          note={selectedNote}
-          apiBaseUrl={apiBaseUrl}
-          onClose={() => setCommentsOpen(false)}
-          onCommentChange={() => fetchCommentCounts()}
-        />
-      )}
 }
 
 export default Notes;

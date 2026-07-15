@@ -29,14 +29,14 @@ export default function CommentsModal({ note, onClose, apiBaseUrl, onCommentChan
   };
 
   const submit = async () => {
-    if (!user || !user.id) return showToast("Login to comment");
-    if (!text.trim()) return showToast("Comment cannot be empty");
+    if (!user || !user.email) return showToast("Please login to comment.");
+    if (!text.trim()) return showToast("Comment cannot be empty.");
     setSubmitting(true);
     try {
       const res = await fetch(`${apiBaseUrl}/api/comments`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_id: user.id, note_id: note.id, comment: text.trim() }),
+        body: JSON.stringify({ note_id: note.id, user_email: user.email, user_name: user.name || user.email, comment: text.trim() }),
       });
       const body = await res.json();
       if (res.ok && body.success) {
@@ -53,10 +53,11 @@ export default function CommentsModal({ note, onClose, apiBaseUrl, onCommentChan
     setSubmitting(false);
   };
 
-  const deleteComment = async (id) => {
-    if (!user || !user.id) return showToast("Login to delete");
+  const deleteComment = async (id, authorEmail) => {
+    if (!user || !user.email) return showToast("Please login to delete.");
+    if (String(authorEmail) !== String(user.email)) return showToast("Unauthorized");
     try {
-      const res = await fetch(`${apiBaseUrl}/api/comments/${id}?user_id=${user.id}`, { method: "DELETE" });
+      const res = await fetch(`${apiBaseUrl}/api/comments/${id}?user_email=${encodeURIComponent(user.email)}`, { method: "DELETE" });
       const body = await res.json();
       if (res.ok && body.success) {
         setComments((prev) => prev.filter((c) => c.id !== id));
@@ -101,8 +102,8 @@ export default function CommentsModal({ note, onClose, apiBaseUrl, onCommentChan
                   <span className="comment-time">{c.created_at}</span>
                 </div>
                 <div className="comment-body">{c.comment}</div>
-                {user && String(user.id) === String(c.user_id) ? (
-                  <button className="comment-delete" onClick={() => deleteComment(c.id)}>Delete</button>
+                {user && String(user.email) === String(c.user_email) ? (
+                  <button className="comment-delete" onClick={() => deleteComment(c.id, c.user_email)}>Delete</button>
                 ) : null}
               </div>
             ))}
