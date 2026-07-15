@@ -251,6 +251,12 @@
   .note-actions {
     flex-direction: column;
   }
+
+/* Comments button in actions */
+.note-action.comments {
+  background: #f1f5f9;
+  color: #0f172a;
+}
 }
 
 /* Modal styles for edit note */
@@ -341,3 +347,35 @@
   opacity: 1;
   transform: translateY(0) scale(1);
 }
+
+/* Stars rating */
+.note-rating {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.6rem 0 0.8rem;
+}
+.stars {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+.star {
+  font-size: 1.05rem;
+  color: #cbd5e1;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 0.15rem 0.25rem;
+  border-radius: 6px;
+  transition: transform 0.12s ease, color 0.12s ease;
+}
+.star:hover {
+  transform: translateY(-3px) scale(1.06);
+  color: #f59e0b;
+}
+.star.filled {
+  color: #f59e0b;
+  text-shadow: 0 6px 12px rgba(245,158,11,0.16);
+}
+.rating-meta { color: #475569; font-size: 0.95rem; display:flex; gap:0.5rem; align-items:center }
+.rating-meta .avg { font-weight:700 }

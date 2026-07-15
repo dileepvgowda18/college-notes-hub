@@ -83,6 +83,32 @@ def init_db():
         )
         """
     )
+
+    # Create ratings table for storing user ratings per note
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ratings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            note_id INTEGER NOT NULL,
+            rating INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(user_id, note_id)
+        )
+        """
+    )
+        # Create comments table
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS comments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                note_id INTEGER NOT NULL,
+                comment TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
     conn.commit()
     conn.close()
 
@@ -480,6 +506,160 @@ def remove_favorite(note_id):
         return jsonify({"success": True, "message": "Removed from favorites"})
     else:
         return jsonify({"success": False, "message": "Favorite not found"}), 404
+
+
+# Ratings APIs
+@app.route("/api/ratings", methods=["POST"])
+def submit_rating():
+    data = request.get_json(silent=True) or {}
+    user_id = data.get("user_id")
+    note_id = data.get("note_id")
+    rating = data.get("rating")
+
+    if not user_id or not note_id or rating is None:
+        return jsonify({"success": False, "message": "user_id, note_id and rating are required"}), 400
+
+    try:
+        rating = int(rating)
+    except Exception:
+        return jsonify({"success": False, "message": "Invalid rating value"}), 400
+
+    if rating < 1 or rating > 5:
+        return jsonify({"success": False, "message": "Rating must be between 1 and 5"}), 400
+
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+
+    # verify user and note exist
+    user = conn.execute("SELECT id FROM users WHERE id = ?", (user_id,)).fetchone()
+    if user is None:
+        conn.close()
+        return jsonify({"success": False, "message": "User not found"}), 404
+
+    note = conn.execute("SELECT id FROM notes WHERE id = ?", (note_id,)).fetchone()
+    if note is None:
+        conn.close()
+        return jsonify({"success": False, "message": "Note not found"}), 404
+
+    existing = conn.execute("SELECT id FROM ratings WHERE user_id = ? AND note_id = ?", (user_id, note_id)).fetchone()
+
+    now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    if existing:
+        conn.execute("UPDATE ratings SET rating = ?, created_at = ? WHERE id = ?", (rating, now, existing[0]))
+        action = "updated"
+    else:
+        conn.execute("INSERT INTO ratings (user_id, note_id, rating, created_at) VALUES (?, ?, ?, ?)", (user_id, note_id, rating, now))
+        action = "created"
+
+    conn.commit()
+    conn.close()
+
+    message = "Rating submitted successfully" if action == "created" else "Rating updated successfully"
+    return jsonify({"success": True, "action": action, "message": message})
+
+
+@app.route("/api/ratings/<int:note_id>", methods=["GET"])
+def get_ratings_for_note(note_id):
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+
+    row = conn.execute("SELECT AVG(rating) as avg_rating, COUNT(*) as count FROM ratings WHERE note_id = ?", (note_id,)).fetchone()
+    conn.close()
+
+    avg = row[0] or 0
+    cnt = row[1] or 0
+    # round average to 2 decimals
+    try:
+        avg = round(float(avg), 2)
+    except Exception:
+        avg = 0
+
+    return jsonify({"success": True, "average": avg, "count": cnt})
+
+
+@app.route("/api/my-ratings", methods=["GET"])
+def get_my_ratings():
+    user_id = request.args.get("user_id")
+    if not user_id:
+        return jsonify({"success": False, "message": "user_id is required"}), 400
+
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute("SELECT note_id, rating, created_at FROM ratings WHERE user_id = ?", (user_id,)).fetchall()
+    conn.close()
+
+    ratings = [dict(r) for r in rows]
+    return jsonify({"success": True, "ratings": ratings})
+
+
+# Comments APIs
+@app.route("/api/comments", methods=["POST"])
+def post_comment():
+    data = request.get_json(silent=True) or {}
+    user_id = data.get("user_id")
+    note_id = data.get("note_id")
+    comment = (data.get("comment") or "").strip()
+
+    if not user_id or not note_id or comment == "":
+        return jsonify({"success": False, "message": "user_id, note_id and non-empty comment are required"}), 400
+
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+
+    user = conn.execute("SELECT id, name FROM users WHERE id = ?", (user_id,)).fetchone()
+    if user is None:
+        conn.close()
+        return jsonify({"success": False, "message": "User not found"}), 404
+
+    note = conn.execute("SELECT id FROM notes WHERE id = ?", (note_id,)).fetchone()
+    if note is None:
+        conn.close()
+        return jsonify({"success": False, "message": "Note not found"}), 404
+
+    now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    cur = conn.execute("INSERT INTO comments (user_id, note_id, comment, created_at) VALUES (?, ?, ?, ?)", (user_id, note_id, comment, now))
+    conn.commit()
+    comment_id = cur.lastrowid
+    conn.close()
+
+    return jsonify({"success": True, "comment": {"id": comment_id, "user_id": user_id, "name": user[1], "note_id": note_id, "comment": comment, "created_at": now}}), 201
+
+
+@app.route("/api/comments/<int:note_id>", methods=["GET"])
+def get_comments_for_note(note_id):
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        "SELECT c.id, c.user_id, u.name as user_name, c.comment, c.created_at FROM comments c JOIN users u ON u.id = c.user_id WHERE c.note_id = ? ORDER BY c.created_at DESC",
+        (note_id,)
+    ).fetchall()
+    conn.close()
+
+    comments = [dict(r) for r in rows]
+    return jsonify({"success": True, "comments": comments})
+
+
+@app.route("/api/comments/<int:comment_id>", methods=["DELETE"])
+def delete_comment(comment_id):
+    user_id = request.args.get("user_id") or (request.get_json(silent=True) or {}).get("user_id")
+    if not user_id:
+        return jsonify({"success": False, "message": "user_id is required"}), 400
+
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+    row = conn.execute("SELECT user_id FROM comments WHERE id = ?", (comment_id,)).fetchone()
+    if row is None:
+        conn.close()
+        return jsonify({"success": False, "message": "Comment not found"}), 404
+
+    if str(row[0]) != str(user_id):
+        conn.close()
+        return jsonify({"success": False, "message": "Unauthorized"}), 403
+
+    conn.execute("DELETE FROM comments WHERE id = ?", (comment_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"success": True, "message": "Comment deleted"})
 
 
 if __name__ == "__main__":

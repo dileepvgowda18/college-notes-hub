@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import "../styles/Notes.css";
 import { useAuth } from "../context/AuthContext";
+import CommentsModal from "../components/CommentsModal/CommentsModal";
+
+// Ratings: show average and allow rating from favorites page
 
 function Favorites() {
   const { user } = useAuth();
@@ -8,6 +11,8 @@ function Favorites() {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState({ visible: false, message: "" });
   const apiBaseUrl = "http://127.0.0.1:5000";
+
+  
 
   useEffect(() => {
     const load = async () => {
@@ -20,7 +25,16 @@ function Favorites() {
         const res = await fetch(`${apiBaseUrl}/api/favorites?user_id=${user.id}`);
         const data = await res.json();
         if (res.ok) {
-          setFavorites(data.favorites || []);
+          const favs = data.favorites || [];
+          setFavorites(favs);
+          // load averages for favorites
+          const promises = favs.map((n) => fetch(`${apiBaseUrl}/api/ratings/${n.id}`).then((r) => r.json()));
+          const ratingsData = await Promise.all(promises);
+          const map = {};
+          ratingsData.forEach((d, i) => {
+            if (d && d.success) map[favs[i].id] = { average: d.average, count: d.count };
+          });
+          setRatingsMap(map);
         }
       } catch (err) {
         // ignore
@@ -29,7 +43,74 @@ function Favorites() {
       }
     };
     load();
+    // fetch counts after initial load
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
+
+  useEffect(() => { if (favorites.length) fetchCommentCounts(favorites); }, [favorites]);
+  }, [user]);
+
+  const [ratingsMap, setRatingsMap] = useState({});
+  const [myRatings, setMyRatings] = useState({});
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [selectedNote, setSelectedNote] = useState(null);
+  const [commentCounts, setCommentCounts] = useState({});
+
+  const fetchCommentCounts = async (notesList) => {
+    try {
+      const arr = notesList || favorites;
+      const promises = arr.map((n) => fetch(`${apiBaseUrl}/api/comments/${n.id}`).then((r) => r.json()).catch(() => null));
+      const results = await Promise.all(promises);
+      const map = {};
+      results.forEach((res, i) => { if (res && res.success) map[arr[i].id] = (res.comments || []).length; });
+      setCommentCounts(map);
+    } catch (err) {}
+  };
+
+  useEffect(() => {
+    const loadMyRatings = async () => {
+      if (!user || !user.id) return;
+      try {
+        const res = await fetch(`${apiBaseUrl}/api/my-ratings?user_id=${user.id}`);
+        const data = await res.json();
+        if (res.ok && data.ratings) {
+          const map = {};
+          data.ratings.forEach((r) => (map[r.note_id] = r.rating));
+          setMyRatings(map);
+        }
+      } catch (err) {}
+    };
+    loadMyRatings();
+  }, [user]);
+
+  const submitRating = async (noteId, rating) => {
+    if (!user || !user.id) {
+      showToast("Login to rate");
+      return;
+    }
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/ratings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_id: user.id, note_id: noteId, rating }),
+      });
+      const body = await res.json();
+      if (res.ok && body.success) {
+        setMyRatings((prev) => ({ ...prev, [noteId]: rating }));
+        // refresh average for note
+        const avgRes = await fetch(`${apiBaseUrl}/api/ratings/${noteId}`);
+        const avgBody = await avgRes.json();
+        if (avgRes.ok && avgBody.success) {
+          setRatingsMap((prev) => ({ ...prev, [noteId]: { average: avgBody.average, count: avgBody.count } }));
+        }
+        showToast(body.message || "Rating saved");
+      } else {
+        showToast(body.message || "Unable to save rating");
+      }
+    } catch (err) {
+      showToast("Unable to save rating");
+    }
+  };
 
   const showToast = (message) => {
     setToast({ visible: true, message });
@@ -90,6 +171,27 @@ function Favorites() {
             <h3>{note.title}</h3>
             <p className="note-description">{note.description}</p>
 
+            <div className="note-rating">
+              <div className="stars" role="img" aria-label={`Rating ${ratingsMap[note.id]?.average || 0}`}>
+                {[1,2,3,4,5].map((i) => (
+                  <button
+                    key={i}
+                    className={`star ${ (myRatings[note.id] ? i <= myRatings[note.id] : i <= Math.round(ratingsMap[note.id]?.average || 0)) ? 'filled' : ''}`}
+                    onClick={() => submitRating(note.id, i)}
+                    onMouseEnter={() => {}}
+                    onMouseLeave={() => {}}
+                    aria-label={`${i} star`}
+                  >
+                    ★
+                  </button>
+                ))}
+              </div>
+              <div className="rating-meta">
+                <span className="avg">{ratingsMap[note.id]?.average ?? 0} / 5</span>
+                <span className="count">({ratingsMap[note.id]?.count ?? 0} ratings)</span>
+              </div>
+            </div>
+
             <div className="note-meta">
               <span><strong>College:</strong> {note.college}</span>
               <span><strong>Department:</strong> {note.department}</span>
@@ -100,6 +202,9 @@ function Favorites() {
 
             <div className="note-actions">
               <button type="button" className="note-action note-action--primary" onClick={() => window.open(getPdfUrl(note.filename), "_blank", "noopener,noreferrer")}>View PDF</button>
+              <button type="button" className="note-action" onClick={() => { setSelectedNote(note); setCommentsOpen(true); }}>
+                Comments ({commentCounts[note.id] || 0})
+              </button>
               <button type="button" className="note-action note-action--secondary" onClick={() => {
                 const a = document.createElement('a');
                 a.href = getPdfUrl(note.filename);
@@ -115,6 +220,9 @@ function Favorites() {
 
       {toast.visible && (
         <div className="toast toast--show">{toast.message}</div>
+      )}
+      {commentsOpen && selectedNote && (
+        <CommentsModal note={selectedNote} apiBaseUrl={apiBaseUrl} onClose={() => setCommentsOpen(false)} onCommentChange={() => fetchCommentCounts()} />
       )}
     </div>
   );

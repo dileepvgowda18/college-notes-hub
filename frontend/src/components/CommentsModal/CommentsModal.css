@@ -1,0 +1,11 @@
+.comments-modal { max-width: 760px; width: 100%; display:flex; flex-direction:column; gap:0.6rem; }
+.modal-body { padding: 0.5rem 0 1rem; }
+.comment-form textarea { width:100%; padding:0.8rem; border:1px solid #e6eefc; border-radius:8px; resize:vertical }
+.comment-actions { display:flex; justify-content:flex-end; margin-top:0.5rem }
+.comments-list { margin-top:1rem; display:flex; flex-direction:column; gap:0.8rem; max-height:50vh; overflow:auto }
+.comment-item { background: #fbfdff; border-radius:10px; padding:0.65rem; border:1px solid #eef4ff; box-shadow: 0 8px 20px rgba(2,6,23,0.04); }
+.comment-meta { display:flex; gap:0.6rem; align-items:center; justify-content:space-between }
+.comment-time { color:#64748b; font-size:0.85rem }
+.comment-body { margin-top:0.45rem; color:#0f172a }
+.comment-delete { margin-top:0.5rem; background:transparent; border:none; color:#ef4444; cursor:pointer }
+@media (max-width:640px) { .comments-modal{ max-width:100% } }
