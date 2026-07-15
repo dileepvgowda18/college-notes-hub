@@ -71,6 +71,18 @@ def init_db():
     if "total_views" not in user_columns:
         conn.execute("ALTER TABLE users ADD COLUMN total_views INTEGER DEFAULT 0")
 
+    # Create favorites table for bookmarking notes
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS favorites (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            note_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(user_id, note_id)
+        )
+        """
+    )
     conn.commit()
     conn.close()
 
@@ -383,6 +395,91 @@ def delete_note(note_id):
 @app.route("/uploads/<path:filename>", methods=["GET"])
 def serve_uploaded_file(filename):
     return send_from_directory(app.config["UPLOAD_FOLDER"], filename)
+
+
+# Favorites (bookmarks) APIs
+@app.route("/api/favorites", methods=["POST"])
+def add_favorite():
+    data = request.get_json(silent=True) or {}
+    user_id = data.get("user_id")
+    note_id = data.get("note_id")
+
+    if not user_id or not note_id:
+        return jsonify({"success": False, "message": "user_id and note_id are required"}), 400
+
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+
+    # Verify user exists
+    user = conn.execute("SELECT id FROM users WHERE id = ?", (user_id,)).fetchone()
+    if user is None:
+        conn.close()
+        return jsonify({"success": False, "message": "User not found"}), 404
+
+    # Verify note exists
+    note = conn.execute("SELECT id FROM notes WHERE id = ?", (note_id,)).fetchone()
+    if note is None:
+        conn.close()
+        return jsonify({"success": False, "message": "Note not found"}), 404
+
+    try:
+        conn.execute(
+            "INSERT INTO favorites (user_id, note_id, created_at) VALUES (?, ?, ?)",
+            (user_id, note_id, datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")),
+        )
+        conn.commit()
+    except sqlite3.IntegrityError:
+        # Duplicate favorite
+        conn.close()
+        return jsonify({"success": False, "message": "Already favorited"}), 400
+
+    conn.close()
+    return jsonify({"success": True, "message": "Added to favorites"}), 201
+
+
+@app.route("/api/favorites", methods=["GET"])
+def get_favorites():
+    user_id = request.args.get("user_id")
+    if not user_id:
+        return jsonify({"success": False, "message": "user_id query parameter is required"}), 400
+
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+
+    rows = conn.execute(
+        """
+        SELECT n.id, n.title, n.description, n.college, n.department, n.semester, n.subject,
+               n.filename, n.upload_date, n.uploader_email, f.created_at as favorited_at
+        FROM notes n
+        JOIN favorites f ON f.note_id = n.id
+        WHERE f.user_id = ?
+        ORDER BY f.created_at DESC
+        """,
+        (user_id,)
+    ).fetchall()
+    conn.close()
+
+    notes = [dict(row) for row in rows]
+    return jsonify({"success": True, "favorites": notes})
+
+
+@app.route("/api/favorites/<int:note_id>", methods=["DELETE"])
+def remove_favorite(note_id):
+    user_id = request.args.get("user_id") or (request.get_json(silent=True) or {}).get("user_id")
+    if not user_id:
+        return jsonify({"success": False, "message": "user_id is required"}), 400
+
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+
+    deleted = conn.execute("DELETE FROM favorites WHERE user_id = ? AND note_id = ?", (user_id, note_id)).rowcount
+    conn.commit()
+    conn.close()
+
+    if deleted:
+        return jsonify({"success": True, "message": "Removed from favorites"})
+    else:
+        return jsonify({"success": False, "message": "Favorite not found"}), 404
 
 
 if __name__ == "__main__":

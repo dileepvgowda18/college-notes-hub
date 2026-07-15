@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import "../styles/Notes.css";
 import EditNoteModal from "../components/EditNoteModal/EditNoteModal";
+import { useAuth } from "../context/AuthContext";
 
 function Notes() {
   const [notes, setNotes] = useState([]);
@@ -14,6 +15,9 @@ function Notes() {
   const [sortBy, setSortBy] = useState("Newest");
   const apiBaseUrl = "http://127.0.0.1:5000";
   const [editNote, setEditNote] = useState(null);
+  const { user } = useAuth();
+  const [favorites, setFavorites] = useState(new Set());
+  const [toast, setToast] = useState({ visible: false, message: "" });
 
   const handleDelete = async (noteId) => {
     const confirmDelete = window.confirm("Are you sure you want to delete this note?");
@@ -76,6 +80,73 @@ function Notes() {
 
     fetchNotes();
   }, []);
+
+  // Load user's favorites
+  useEffect(() => {
+    const loadFavorites = async () => {
+      if (!user || !user.id) return setFavorites(new Set());
+      try {
+        const res = await fetch(`${apiBaseUrl}/api/favorites?user_id=${user.id}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const favIds = new Set((data.favorites || []).map((f) => f.id));
+        setFavorites(favIds);
+      } catch (err) {
+        // ignore
+      }
+    };
+    loadFavorites();
+  }, [user]);
+
+  const showToast = (message) => {
+    setToast({ visible: true, message });
+    setTimeout(() => setToast({ visible: false, message: "" }), 2200);
+  };
+
+  const toggleFavorite = async (noteId) => {
+    if (!user || !user.id) {
+      showToast("Login to save favorites");
+      return;
+    }
+
+    if (favorites.has(noteId)) {
+      // remove
+      try {
+        const res = await fetch(`${apiBaseUrl}/api/favorites/${noteId}?user_id=${user.id}`, { method: "DELETE" });
+        const body = await res.json();
+        if (res.ok && body.success) {
+          const next = new Set(favorites);
+          next.delete(noteId);
+          setFavorites(next);
+          showToast("Removed from Favorites");
+        } else {
+          showToast(body.message || "Unable to remove favorite");
+        }
+      } catch (err) {
+        showToast("Unable to remove favorite");
+      }
+    } else {
+      // add
+      try {
+        const res = await fetch(`${apiBaseUrl}/api/favorites`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id: user.id, note_id: noteId }),
+        });
+        const body = await res.json();
+        if (res.ok && body.success) {
+          const next = new Set(favorites);
+          next.add(noteId);
+          setFavorites(next);
+          showToast("Added to Favorites");
+        } else {
+          showToast(body.message || "Unable to add favorite");
+        }
+      } catch (err) {
+        showToast("Unable to add favorite");
+      }
+    }
+  };
 
   const filteredNotes = [...notes]
     .filter((note) => {
@@ -186,8 +257,18 @@ function Notes() {
         {filteredNotes.map((note) => (
           <article className="note-card" key={note.id}>
             <div className="note-card__top">
-              <div className="note-icon">📄</div>
-              <span className="note-badge">{note.department}</span>
+              <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                <div className="note-icon">📄</div>
+                <span className="note-badge">{note.department}</span>
+              </div>
+
+              <button
+                aria-label={favorites.has(note.id) ? "Remove favorite" : "Add favorite"}
+                className={`favorite-btn ${favorites.has(note.id) ? "favorited" : ""}`}
+                onClick={() => toggleFavorite(note.id)}
+              >
+                {favorites.has(note.id) ? "❤️" : "♡"}
+              </button>
             </div>
 
             <h3>{note.title}</h3>
@@ -242,6 +323,7 @@ function Notes() {
           onSaved={(updated) => setNotes((prev) => prev.map((n) => (n.id === updated.id ? { ...n, ...updated } : n)))}
         />
       )}
+      {toast.visible && <div className="toast toast--show">{toast.message}</div>}
     </div>
   );
 }

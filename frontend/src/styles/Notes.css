@@ -303,3 +303,41 @@
 }
 
 .modal-form textarea { resize: vertical; }
+
+/* Favorite (heart) button */
+.favorite-btn {
+  border: none;
+  background: transparent;
+  font-size: 1.15rem;
+  cursor: pointer;
+  padding: 0.25rem 0.45rem;
+  border-radius: 8px;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+.favorite-btn:hover {
+  transform: translateY(-3px) scale(1.03);
+  background: rgba(37,99,235,0.06);
+}
+.favorite-btn.favorited {
+  filter: drop-shadow(0 6px 12px rgba(220,38,38,0.14));
+}
+
+/* Toast */
+.toast {
+  position: fixed;
+  right: 1rem;
+  top: 1rem;
+  background: rgba(15,23,42,0.95);
+  color: white;
+  padding: 0.6rem 1rem;
+  border-radius: 10px;
+  box-shadow: 0 12px 30px rgba(2,6,23,0.4);
+  opacity: 0;
+  transform: translateY(-6px) scale(0.98);
+  transition: opacity 200ms ease, transform 200ms ease;
+  z-index: 1000;
+}
+.toast--show {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
