@@ -135,6 +135,25 @@ function Favorites() {
 
   const getPdfUrl = (filename) => `http://127.0.0.1:5000/uploads/${filename}`;
 
+  const openPdf = (note) => {
+    try {
+      window.open(getPdfUrl(note.filename), "_blank", "noopener,noreferrer");
+    } catch (err) {}
+
+    (async () => {
+      try {
+        const res = await fetch(`http://127.0.0.1:5000/api/notes/${note.id}/view`, { method: 'POST' });
+        if (!res.ok) return;
+        const body = await res.json();
+        if (body && body.success) {
+          const newCount = body.view_count || 0;
+          setFavorites((prev) => prev.map((n) => (n.id === note.id ? { ...n, view_count: newCount } : n)));
+          setCommentCounts((prev) => ({ ...prev }));
+        }
+      } catch (err) {}
+    })();
+  };
+
   return (
     <div className="notes-page">
       <section className="notes-hero">
@@ -198,7 +217,7 @@ function Favorites() {
             </div>
 
             <div className="note-actions">
-              <button type="button" className="note-action note-action--primary" onClick={() => window.open(getPdfUrl(note.filename), "_blank", "noopener,noreferrer")}>View PDF</button>
+              <button type="button" className="note-action note-action--primary" onClick={() => openPdf(note)}>View PDF</button>
               <button type="button" className="note-action" onClick={() => { setSelectedNote(note); setCommentsOpen(true); }}>Comments ({commentCounts[note.id] || 0})</button>
               <button type="button" className="note-action note-action--secondary" onClick={() => {
                 const a = document.createElement('a');

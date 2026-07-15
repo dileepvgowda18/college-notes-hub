@@ -67,9 +67,27 @@ function Notes() {
   };
 
   const getPdfUrl = (filename) => `${apiBaseUrl}/uploads/${filename}`;
+  const openPdf = (note) => {
+    // Open the PDF immediately (to avoid popup blockers), then increment view count
+    try {
+      window.open(getPdfUrl(note.filename), "_blank", "noopener,noreferrer");
+    } catch (err) {
+      // ignore
+    }
 
-  const openPdf = (filename) => {
-    window.open(getPdfUrl(filename), "_blank", "noopener,noreferrer");
+    (async () => {
+      try {
+        const res = await fetch(`${apiBaseUrl}/api/notes/${note.id}/view`, { method: "POST" });
+        if (!res.ok) return;
+        const body = await res.json();
+        if (body && body.success) {
+          const newCount = body.view_count || 0;
+          setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, view_count: newCount } : n)));
+        }
+      } catch (err) {
+        // ignore
+      }
+    })();
   };
 
   const downloadPdf = (filename) => {
@@ -383,13 +401,14 @@ function Notes() {
               <span><strong>Semester:</strong> {note.semester}</span>
               <span><strong>Subject:</strong> {note.subject}</span>
               <span><strong>Uploaded:</strong> {note.upload_date || note.uploadDate}</span>
+              <span className="note-views">👁 {note.view_count ?? 0} Views</span>
             </div>
 
             <div className="note-actions">
               <button
                 type="button"
                 className="note-action note-action--primary"
-                onClick={() => openPdf(note.filename)}
+                onClick={() => openPdf(note)}
               >
                 View PDF
               </button>

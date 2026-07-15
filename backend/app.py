@@ -53,6 +53,8 @@ def init_db():
     columns = [column[1] for column in cursor.fetchall()]
     if "uploader_email" not in columns:
         conn.execute("ALTER TABLE notes ADD COLUMN uploader_email TEXT")
+    if "view_count" not in columns:
+        conn.execute("ALTER TABLE notes ADD COLUMN view_count INTEGER DEFAULT 0")
 
     cursor = conn.execute("PRAGMA table_info(users)")
     user_columns = [c[1] for c in cursor.fetchall()]
@@ -126,7 +128,7 @@ def get_notes():
     conn = sqlite3.connect(app.config["DB_PATH"])
     conn.row_factory = sqlite3.Row
 
-    query = "SELECT id, title, description, college, department, semester, subject, filename, upload_date, uploader_email FROM notes"
+    query = "SELECT id, title, description, college, department, semester, subject, filename, upload_date, uploader_email, view_count FROM notes"
     params = []
     if uploader_email:
         query += " WHERE uploader_email = ?"
@@ -474,7 +476,7 @@ def get_favorites():
     rows = conn.execute(
         """
         SELECT n.id, n.title, n.description, n.college, n.department, n.semester, n.subject,
-               n.filename, n.upload_date, n.uploader_email, f.created_at as favorited_at
+               n.filename, n.upload_date, n.uploader_email, n.view_count, f.created_at as favorited_at
         FROM notes n
         JOIN favorites f ON f.note_id = n.id
         WHERE f.user_id = ?
@@ -656,6 +658,27 @@ def delete_comment(comment_id):
     conn.commit()
     conn.close()
     return jsonify({"success": True, "message": "Comment deleted"})
+
+
+@app.route("/api/notes/<int:note_id>/view", methods=["POST"])
+def increment_view(note_id):
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+    row = conn.execute("SELECT id, view_count FROM notes WHERE id = ?", (note_id,)).fetchone()
+    if row is None:
+        conn.close()
+        return jsonify({"success": False, "message": "Note not found"}), 404
+
+    try:
+        new_count = (row[1] or 0) + 1
+        conn.execute("UPDATE notes SET view_count = ? WHERE id = ?", (new_count, note_id))
+        conn.commit()
+    except Exception:
+        conn.close()
+        return jsonify({"success": False, "message": "Unable to update view count"}), 500
+
+    conn.close()
+    return jsonify({"success": True, "view_count": new_count})
 
 
 if __name__ == "__main__":
