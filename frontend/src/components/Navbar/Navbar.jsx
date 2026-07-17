@@ -50,6 +50,11 @@ function Navbar() {
                 Notes
               </NavLink>
             </li>
+            <li>
+              <NavLink to="/trending" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
+                🔥 Trending
+              </NavLink>
+            </li>
             {user ? (
               <>
                 <li>

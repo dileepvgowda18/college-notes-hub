@@ -224,6 +224,21 @@
   color: #dc2626;
 }
 
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.trending-page {
+  animation: fadeIn 0.4s ease-in;
+}
+
 @media (max-width: 900px) {
   .notes-grid {
     grid-template-columns: 1fr;

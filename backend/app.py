@@ -55,6 +55,8 @@ def init_db():
         conn.execute("ALTER TABLE notes ADD COLUMN uploader_email TEXT")
     if "view_count" not in columns:
         conn.execute("ALTER TABLE notes ADD COLUMN view_count INTEGER DEFAULT 0")
+    if "download_count" not in columns:
+        conn.execute("ALTER TABLE notes ADD COLUMN download_count INTEGER DEFAULT 0")
 
     cursor = conn.execute("PRAGMA table_info(users)")
     user_columns = [c[1] for c in cursor.fetchall()]
@@ -128,7 +130,7 @@ def get_notes():
     conn = sqlite3.connect(app.config["DB_PATH"])
     conn.row_factory = sqlite3.Row
 
-    query = "SELECT id, title, description, college, department, semester, subject, filename, upload_date, uploader_email, view_count FROM notes"
+    query = "SELECT id, title, description, college, department, semester, subject, filename, upload_date, uploader_email, view_count, download_count FROM notes"
     params = []
     if uploader_email:
         query += " WHERE uploader_email = ?"
@@ -139,6 +141,49 @@ def get_notes():
     conn.close()
 
     return jsonify([dict(note) for note in notes])
+
+
+@app.route("/api/trending", methods=["GET"])
+def get_trending():
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+
+    query = """
+        SELECT
+            n.id,
+            n.title,
+            n.description,
+            n.subject,
+            n.college,
+            n.department,
+            n.semester,
+            n.filename,
+            n.upload_date,
+            n.uploader_email,
+            n.view_count,
+            COALESCE(n.download_count, 0) AS download_count,
+            COALESCE(r.avg_rating, 0) AS average_rating,
+            COALESCE(r.rating_count, 0) AS total_ratings,
+            COALESCE(f.favorite_count, 0) AS total_favorites,
+            ((n.view_count * 1) + (COALESCE(n.download_count, 0) * 2) + (COALESCE(r.avg_rating, 0) * 10) + (COALESCE(f.favorite_count, 0) * 5)) AS popularity_score
+        FROM notes n
+        LEFT JOIN (
+            SELECT note_id, AVG(rating) AS avg_rating, COUNT(*) AS rating_count
+            FROM ratings
+            GROUP BY note_id
+        ) r ON r.note_id = n.id
+        LEFT JOIN (
+            SELECT note_id, COUNT(*) AS favorite_count
+            FROM favorites
+            GROUP BY note_id
+        ) f ON f.note_id = n.id
+        ORDER BY popularity_score DESC
+        LIMIT 10
+    """
+
+    rows = conn.execute(query).fetchall()
+    conn.close()
+    return jsonify({"success": True, "notes": [dict(row) for row in rows]})
 
 
 @app.route("/api/upload-note", methods=["POST"])

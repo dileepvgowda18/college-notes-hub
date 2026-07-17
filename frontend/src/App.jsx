@@ -4,6 +4,7 @@ import { AuthProvider, RequireAuth } from "./context/AuthContext";
 
 import Home from "./pages/Home";
 import Notes from "./pages/Notes";
+import TrendingNotes from "./pages/TrendingNotes";
 import MyUploads from "./pages/MyUploads";
 import Assignments from "./pages/Assignments";
 import QuestionPapers from "./pages/QuestionPapers";
@@ -24,6 +25,7 @@ function App() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/notes" element={<Notes />} />
+          <Route path="/trending" element={<TrendingNotes />} />
           <Route
             path="/my-uploads"
             element={
