@@ -90,10 +90,32 @@ function Notes() {
     })();
   };
 
-  const downloadPdf = (filename) => {
+  const downloadPdf = async (note) => {
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/notes/${note.id}/download`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      const body = await response.json();
+      if (!response.ok || !body.success) {
+        throw new Error(body.message || "Unable to update download count");
+      }
+
+      setNotes((prev) =>
+        prev.map((item) =>
+          item.id === note.id
+            ? { ...item, download_count: body.download_count ?? (item.download_count || 0) + 1 }
+            : item
+        )
+      );
+      window.dispatchEvent(new Event("download-count-updated"));
+    } catch (err) {
+      // ignore and still attempt the file download
+    }
+
     const anchor = document.createElement("a");
-    anchor.href = getPdfUrl(filename);
-    anchor.download = filename;
+    anchor.href = getPdfUrl(note.filename);
+    anchor.download = note.filename;
     document.body.appendChild(anchor);
     anchor.click();
     document.body.removeChild(anchor);
@@ -402,6 +424,7 @@ function Notes() {
               <span><strong>Subject:</strong> {note.subject}</span>
               <span><strong>Uploaded:</strong> {note.upload_date || note.uploadDate}</span>
               <span className="note-views">👁 {note.view_count ?? 0} Views</span>
+              <span className="note-views">⬇ {note.download_count ?? 0} Downloads</span>
             </div>
 
             <div className="note-actions">
@@ -422,7 +445,7 @@ function Notes() {
               <button
                 type="button"
                 className="note-action note-action--secondary"
-                onClick={() => downloadPdf(note.filename)}
+                onClick={() => downloadPdf(note)}
               >
                 Download PDF
               </button>

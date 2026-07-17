@@ -56,7 +56,9 @@ def init_db():
     if "view_count" not in columns:
         conn.execute("ALTER TABLE notes ADD COLUMN view_count INTEGER DEFAULT 0")
     if "download_count" not in columns:
-        conn.execute("ALTER TABLE notes ADD COLUMN download_count INTEGER DEFAULT 0")
+        conn.execute("ALTER TABLE notes ADD COLUMN download_count INTEGER NOT NULL DEFAULT 0")
+
+    conn.execute("UPDATE notes SET download_count = 0 WHERE download_count IS NULL")
 
     cursor = conn.execute("PRAGMA table_info(users)")
     user_columns = [c[1] for c in cursor.fetchall()]
@@ -322,6 +324,10 @@ def get_profile(email=None):
         return jsonify({"success": False, "message": "User not found"}), 404
 
     total_uploads = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = ?", (email,)).fetchone()[0]
+    total_downloads = conn.execute(
+        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM notes WHERE uploader_email = ?",
+        (email,),
+    ).fetchone()[0]
     conn.close()
 
     profile_image = user["profile_image"] or user["avatar_filename"]
@@ -334,7 +340,7 @@ def get_profile(email=None):
         "created_at": user["created_at"],
         "profile_image": profile_image,
         "total_uploaded_notes": total_uploads or 0,
-        "total_downloads": user["total_downloads"] or 0,
+        "total_downloads": total_downloads or 0,
         "total_views": user["total_views"] or 0,
     }
 
@@ -377,6 +383,10 @@ def update_profile(email=None):
         (email,),
     ).fetchone()
     total_uploads = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = ?", (email,)).fetchone()[0]
+    total_downloads = conn.execute(
+        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM notes WHERE uploader_email = ?",
+        (email,),
+    ).fetchone()[0]
     conn.close()
 
     profile_image = updated["profile_image"] or updated["avatar_filename"]
@@ -389,7 +399,7 @@ def update_profile(email=None):
         "created_at": updated["created_at"],
         "profile_image": profile_image,
         "total_uploaded_notes": total_uploads or 0,
-        "total_downloads": updated["total_downloads"] or 0,
+        "total_downloads": total_downloads or 0,
         "total_views": updated["total_views"] or 0,
     }
 
@@ -724,6 +734,33 @@ def increment_view(note_id):
 
     conn.close()
     return jsonify({"success": True, "view_count": new_count})
+
+
+@app.route("/api/notes/<int:note_id>/download", methods=["POST"])
+def increment_download(note_id):
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+    note = conn.execute("SELECT id, download_count, uploader_email FROM notes WHERE id = ?", (note_id,)).fetchone()
+
+    if note is None:
+        conn.close()
+        return jsonify({"success": False, "message": "Note not found"}), 404
+
+    try:
+        new_count = (note["download_count"] or 0) + 1
+        conn.execute("UPDATE notes SET download_count = ? WHERE id = ?", (new_count, note_id))
+        if note["uploader_email"]:
+            conn.execute(
+                "UPDATE users SET total_downloads = COALESCE(total_downloads, 0) + 1 WHERE email = ?",
+                (note["uploader_email"],),
+            )
+        conn.commit()
+    except Exception:
+        conn.close()
+        return jsonify({"success": False, "message": "Unable to update download count"}), 500
+
+    conn.close()
+    return jsonify({"success": True, "download_count": new_count})
 
 
 if __name__ == "__main__":

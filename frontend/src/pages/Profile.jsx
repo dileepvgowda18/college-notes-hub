@@ -181,6 +181,15 @@ function Profile() {
   }, [fetchProfile]);
 
   useEffect(() => {
+    const handleDownloadUpdate = () => {
+      fetchProfile();
+    };
+
+    window.addEventListener("download-count-updated", handleDownloadUpdate);
+    return () => window.removeEventListener("download-count-updated", handleDownloadUpdate);
+  }, [fetchProfile]);
+
+  useEffect(() => {
     if (!toast) return undefined;
     const timer = window.setTimeout(() => setToast(""), 4000);
     return () => window.clearTimeout(timer);
