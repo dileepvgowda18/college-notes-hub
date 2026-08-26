@@ -18,6 +18,20 @@ function Navbar() {
     navigate("/");
   };
 
+  const links = [
+    ["/", "🏠", "Home", true],
+    ["/notes", "📚", "Notes"],
+    ["/trending", "🔥", "Trending"],
+    ...(user ? [
+      ["/upload", "⬆", "Upload"],
+      ["/my-uploads", "📤", "My Uploads"],
+      ["/favorites", "❤️", "Favorites"],
+      ["/question-papers", "📄", "Question Papers"],
+      ["/assignments", "📝", "Assignments"],
+      ["/profile", "👤", "Profile"],
+    ] : []),
+  ];
+
   return (
     <header className="navbar">
       <NavLink to="/" className="navbar-logo" onClick={closeMenu}>
@@ -39,62 +53,7 @@ function Navbar() {
         <span className="hamburger-line"></span>
       </button>
 
-      <div className={`navbar-menu ${menuOpen ? "active" : ""}`}>
-        <nav className="navbar-nav" aria-label="Primary navigation">
-          <ul className="navbar-links">
-            <li>
-              <NavLink to="/" end className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
-                Home
-              </NavLink>
-            </li>
-            <li>
-              <NavLink to="/notes" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
-                Notes
-              </NavLink>
-            </li>
-            <li>
-              <NavLink to="/trending" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
-                🔥 Trending
-              </NavLink>
-            </li>
-            {user ? (
-              <>
-                <li>
-                  <NavLink to="/upload" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
-                    Upload
-                  </NavLink>
-                </li>
-                <li>
-                  <NavLink to="/my-uploads" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
-                    My Uploads
-                  </NavLink>
-                </li>
-                <li>
-                  <NavLink to="/favorites" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
-                    Favorites
-                  </NavLink>
-                </li>
-                <li>
-                  <NavLink to="/question-papers" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
-                    Question Papers
-                  </NavLink>
-                </li>
-                <li>
-                  <NavLink to="/assignments" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
-                    Assignments
-                  </NavLink>
-                </li>
-                <li>
-                  <NavLink to="/profile" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
-                    Profile
-                  </NavLink>
-                </li>
-              </>
-            ) : null}
-          </ul>
-        </nav>
-
-        <div className="navbar-actions">
+      <div className="navbar-header-actions">
           <button
             type="button"
             className="theme-toggle"
@@ -105,24 +64,22 @@ function Navbar() {
             <span aria-hidden="true">{theme === "dark" ? "☀️" : "🌙"}</span>
             <span>{theme === "dark" ? "Light" : "Dark"}</span>
           </button>
-          {!user ? (
-            <>
-              <NavLink to="/login" className="navbar-btn navbar-btn--outline" onClick={closeMenu}>
-                Login
-              </NavLink>
-              <NavLink to="/register" className="navbar-btn navbar-btn--primary" onClick={closeMenu}>
-                Register
-              </NavLink>
-            </>
-          ) : (
-            <>
-              <button className="navbar-btn navbar-btn--outline" onClick={handleLogout}>
-                Logout
-              </button>
-            </>
-          )}
-        </div>
+          {user ? <NavLink to="/profile" className="navbar-profile" onClick={closeMenu}>👤 <span>Profile</span></NavLink> : <NavLink to="/login" className="navbar-profile" onClick={closeMenu}>Login</NavLink>}
       </div>
+      <aside className={`app-sidebar${menuOpen ? " open" : ""}`}>
+        <nav aria-label="Primary navigation">
+          <p className="sidebar-label">Workspace</p>
+          <ul className="navbar-links">
+            {links.map(([path, icon, label, isHome]) => (
+              <li key={path}><NavLink to={path} end={isHome} className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}><span aria-hidden="true">{icon}</span><span>{label}</span></NavLink></li>
+            ))}
+          </ul>
+        </nav>
+        <div className="sidebar-footer">
+          {!user && <div className="sidebar-auth"><NavLink to="/register" className="navbar-btn navbar-btn--primary" onClick={closeMenu}>Register</NavLink></div>}
+          {user && <button type="button" className="navbar-link sidebar-logout" onClick={handleLogout}>🚪 <span>Logout</span></button>}
+        </div>
+      </aside>
     </header>
   );
 }

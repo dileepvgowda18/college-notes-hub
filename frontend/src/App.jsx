@@ -24,6 +24,7 @@ function App() {
         <BrowserRouter>
           <Navbar />
 
+          <main className="app-main">
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/notes" element={<Notes />} />
@@ -69,6 +70,7 @@ function App() {
           {/* 404 Page */}
           <Route path="*" element={<NotFound />} />
         </Routes>
+          </main>
         </BrowserRouter>
       </AuthProvider>
     </ThemeProvider>
