@@ -34,6 +34,48 @@ KARNATAKA_ENGINEERING_COLLEGES = [
     ("JSS Science and Technology University", "Mysuru", "JSS Science and Technology University"),
     ("Karnataka Institute of Technology", "Hubballi", "VTU"),
     ("SDM College of Engineering and Technology", "Dharwad", "VTU"),
+    ("Acharya Institute of Technology", "Bengaluru", "VTU"),
+    ("ACS College of Engineering", "Bengaluru", "VTU"),
+    ("B.N.M. Institute of Technology", "Bengaluru", "VTU"),
+    ("Brindavan College of Engineering", "Bengaluru", "VTU"),
+    ("Cambridge Institute of Technology", "Bengaluru", "VTU"),
+    ("Dr. Ambedkar Institute of Technology", "Bengaluru", "VTU"),
+    ("East West Institute of Technology", "Bengaluru", "VTU"),
+    ("HKBK College of Engineering", "Bengaluru", "VTU"),
+    ("Jain College of Engineering", "Belagavi", "VTU"),
+    ("KNS Institute of Technology", "Bengaluru", "VTU"),
+    ("M.V.J. College of Engineering", "Bengaluru", "VTU"),
+    ("New Horizon College of Engineering", "Bengaluru", "VTU"),
+    ("RNS Institute of Technology", "Bengaluru", "VTU"),
+    ("Sir M. Visvesvaraya Institute of Technology", "Bengaluru", "VTU"),
+    ("Sri Venkateshwara College of Engineering", "Bengaluru", "VTU"),
+    ("Bangalore Technological Institute", "Bengaluru", "VTU"),
+    ("Bapuji Institute of Engineering and Technology", "Davanagere", "VTU"),
+    ("Basaveshwar Engineering College", "Bagalkot", "VTU"),
+    ("Belagavi Institute of Technology", "Belagavi", "VTU"),
+    ("KLS Gogte Institute of Technology", "Belagavi", "VTU"),
+    ("Maratha Mandal Engineering College", "Belagavi", "VTU"),
+    ("S. G. Balekundri Institute of Technology", "Belagavi", "VTU"),
+    ("Angadi Institute of Technology and Management", "Belagavi", "VTU"),
+    ("Appa Institute of Engineering and Technology", "Kalaburagi", "VTU"),
+    ("Guru Nanak Dev Engineering College", "Kalaburagi", "VTU"),
+    ("Khaja Bandanawaz Institute of Technology", "Kalaburagi", "VTU"),
+    ("Poojya Doddappa Appa College of Engineering", "Kalaburagi", "VTU"),
+    ("Government Engineering College, Raichur", "Raichur", "VTU"),
+    ("ATME College of Engineering", "Mysuru", "VTU"),
+    ("GSSS Institute of Engineering and Technology for Women", "Mysuru", "VTU"),
+    ("Maharaja Institute of Technology Mysore", "Mysuru", "VTU"),
+    ("Mysuru Royal Institute of Technology", "Mysuru", "VTU"),
+    ("Vidyavardhaka College of Engineering", "Mysuru", "VTU"),
+    ("Government Engineering College, Hassan", "Hassan", "VTU"),
+    ("Government Engineering College, Haveri", "Haveri", "VTU"),
+    ("KLE Institute of Technology", "Hubballi", "VTU"),
+    ("M. S. Ramaiah University of Applied Sciences", "Bengaluru", "M. S. Ramaiah University of Applied Sciences"),
+    ("PES University", "Bengaluru", "PES University"),
+    ("Dayananda Sagar University", "Bengaluru", "Dayananda Sagar University"),
+    ("Presidency University", "Bengaluru", "Presidency University"),
+    ("Reva University", "Bengaluru", "Reva University"),
+    ("Christ University Faculty of Engineering", "Bengaluru", "Christ University"),
 ]
 
 
@@ -171,6 +213,25 @@ def init_db():
         """,
         KARNATAKA_ENGINEERING_COLLEGES,
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS assignments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL,
+            college TEXT NOT NULL,
+            department TEXT NOT NULL,
+            semester TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            year TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            upload_date TEXT NOT NULL,
+            uploader_email TEXT,
+            view_count INTEGER NOT NULL DEFAULT 0,
+            download_count INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
     conn.commit()
     conn.close()
 init_db()
@@ -281,6 +342,135 @@ def get_question_papers():
     conn.close()
 
     return jsonify([dict(paper) for paper in papers])
+
+
+@app.route("/api/assignments", methods=["GET"])
+def get_assignments():
+    uploader_email = request.args.get("uploader_email")
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+    query = "SELECT id, title, description, college, department, semester, subject, year, filename, upload_date, uploader_email, view_count, download_count FROM assignments"
+    params = []
+    if uploader_email:
+        query += " WHERE uploader_email = ?"
+        params.append(uploader_email)
+    query += " ORDER BY id DESC"
+    assignments = conn.execute(query, params).fetchall()
+    conn.close()
+    return jsonify([dict(assignment) for assignment in assignments])
+
+
+@app.route("/api/upload-assignment", methods=["POST"])
+def upload_assignment():
+    title = request.form.get("title", "").strip()
+    description = request.form.get("description", "").strip()
+    college = request.form.get("college", "").strip()
+    department = request.form.get("department", "").strip()
+    semester = request.form.get("semester", "").strip()
+    subject = request.form.get("subject", "").strip()
+    year = request.form.get("year", "").strip()
+    uploader_email = request.form.get("uploader_email", "").strip()
+    pdf_file = request.files.get("pdf")
+
+    if not all([title, description, college, department, semester, subject, year, uploader_email]) or pdf_file is None:
+        return jsonify({"success": False, "message": "All fields are required"}), 400
+    if pdf_file.filename == "":
+        return jsonify({"success": False, "message": "No file selected"}), 400
+    if not pdf_file.filename.lower().endswith(".pdf"):
+        return jsonify({"success": False, "message": "Only PDF files are allowed"}), 400
+
+    original_name = pdf_file.filename
+    name, ext = os.path.splitext(original_name)
+    timestamp = datetime.utcnow().strftime("%Y%m%d%H%M%S")
+    stored_filename = f"{name}_{timestamp}{ext}" if ext else f"{name}_{timestamp}"
+    pdf_file.save(os.path.join(app.config["UPLOAD_FOLDER"], stored_filename))
+
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.execute(
+        """
+        INSERT INTO assignments (title, description, college, department, semester, subject, year, filename, upload_date, uploader_email)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (title, description, college, department, semester, subject, year, stored_filename, datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), uploader_email),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"success": True, "message": "Assignment uploaded successfully"})
+
+
+@app.route("/api/assignments/<int:assignment_id>", methods=["PUT"])
+def update_assignment(assignment_id):
+    data = request.get_json(silent=True) or {}
+    uploader_email = data.get("uploader_email", "").strip()
+    fields = [data.get(key, "").strip() for key in ("title", "description", "college", "department", "semester", "subject", "year")]
+    if not all(fields) or not uploader_email:
+        return jsonify({"success": False, "message": "All fields are required"}), 400
+
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+    assignment = conn.execute("SELECT uploader_email FROM assignments WHERE id = ?", (assignment_id,)).fetchone()
+    if assignment is None:
+        conn.close()
+        return jsonify({"success": False, "message": "Assignment not found"}), 404
+    if assignment["uploader_email"] != uploader_email:
+        conn.close()
+        return jsonify({"success": False, "message": "Unauthorized"}), 403
+    conn.execute(
+        "UPDATE assignments SET title = ?, description = ?, college = ?, department = ?, semester = ?, subject = ?, year = ? WHERE id = ?",
+        (*fields, assignment_id),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"success": True, "message": "Assignment updated successfully"})
+
+
+@app.route("/api/assignments/<int:assignment_id>", methods=["DELETE"])
+def delete_assignment(assignment_id):
+    uploader_email = request.args.get("uploader_email", "").strip()
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+    assignment = conn.execute("SELECT filename, uploader_email FROM assignments WHERE id = ?", (assignment_id,)).fetchone()
+    if assignment is None:
+        conn.close()
+        return jsonify({"success": False, "message": "Assignment not found"}), 404
+    if assignment["uploader_email"] != uploader_email:
+        conn.close()
+        return jsonify({"success": False, "message": "Unauthorized"}), 403
+    conn.execute("DELETE FROM assignments WHERE id = ?", (assignment_id,))
+    conn.commit()
+    conn.close()
+    uploaded_file_path = os.path.join(app.config["UPLOAD_FOLDER"], assignment["filename"])
+    if os.path.exists(uploaded_file_path):
+        os.remove(uploaded_file_path)
+    return jsonify({"success": True, "message": "Assignment deleted successfully"})
+
+
+def update_assignment_count(assignment_id, field):
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    cursor = conn.execute(f"UPDATE assignments SET {field} = {field} + 1 WHERE id = ?", (assignment_id,))
+    if cursor.rowcount == 0:
+        conn.close()
+        return None
+    count = conn.execute(f"SELECT {field} FROM assignments WHERE id = ?", (assignment_id,)).fetchone()[0]
+    conn.commit()
+    conn.close()
+    return count
+
+
+@app.route("/api/assignments/<int:assignment_id>/view", methods=["POST"])
+def view_assignment(assignment_id):
+    count = update_assignment_count(assignment_id, "view_count")
+    if count is None:
+        return jsonify({"success": False, "message": "Assignment not found"}), 404
+    return jsonify({"success": True, "view_count": count})
+
+
+@app.route("/api/assignments/<int:assignment_id>/download", methods=["POST"])
+def download_assignment(assignment_id):
+    count = update_assignment_count(assignment_id, "download_count")
+    if count is None:
+        return jsonify({"success": False, "message": "Assignment not found"}), 404
+    return jsonify({"success": True, "download_count": count})
 
 
 @app.route("/api/upload-question-paper", methods=["POST"])
@@ -473,12 +663,17 @@ def get_profile(email=None):
 
     total_uploaded_notes = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = ?", (email,)).fetchone()[0]
     total_uploaded_question_papers = conn.execute("SELECT COUNT(*) as cnt FROM question_papers WHERE uploader_email = ?", (email,)).fetchone()[0]
+    total_uploaded_assignments = conn.execute("SELECT COUNT(*) as cnt FROM assignments WHERE uploader_email = ?", (email,)).fetchone()[0]
     note_downloads = conn.execute(
         "SELECT COALESCE(SUM(download_count), 0) as cnt FROM notes WHERE uploader_email = ?",
         (email,),
     ).fetchone()[0]
     question_paper_downloads = conn.execute(
         "SELECT COALESCE(SUM(download_count), 0) as cnt FROM question_papers WHERE uploader_email = ?",
+        (email,),
+    ).fetchone()[0]
+    assignment_downloads = conn.execute(
+        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM assignments WHERE uploader_email = ?",
         (email,),
     ).fetchone()[0]
     note_views = conn.execute(
@@ -489,10 +684,14 @@ def get_profile(email=None):
         "SELECT COALESCE(SUM(view_count), 0) as cnt FROM question_papers WHERE uploader_email = ?",
         (email,),
     ).fetchone()[0]
+    assignment_views = conn.execute(
+        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM assignments WHERE uploader_email = ?",
+        (email,),
+    ).fetchone()[0]
     conn.close()
 
-    total_downloads = int(note_downloads or 0) + int(question_paper_downloads or 0)
-    total_views = int(note_views or 0) + int(question_paper_views or 0)
+    total_downloads = int(note_downloads or 0) + int(question_paper_downloads or 0) + int(assignment_downloads or 0)
+    total_views = int(note_views or 0) + int(question_paper_views or 0) + int(assignment_views or 0)
 
     profile_image = user["profile_image"] or user["avatar_filename"]
     profile = {
@@ -505,6 +704,7 @@ def get_profile(email=None):
         "profile_image": profile_image,
         "total_uploaded_notes": total_uploaded_notes or 0,
         "total_uploaded_question_papers": total_uploaded_question_papers or 0,
+        "total_uploaded_assignments": total_uploaded_assignments or 0,
         "total_downloads": total_downloads or 0,
         "total_views": total_views or 0,
     }
@@ -549,12 +749,17 @@ def update_profile(email=None):
     ).fetchone()
     total_uploaded_notes = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = ?", (email,)).fetchone()[0]
     total_uploaded_question_papers = conn.execute("SELECT COUNT(*) as cnt FROM question_papers WHERE uploader_email = ?", (email,)).fetchone()[0]
+    total_uploaded_assignments = conn.execute("SELECT COUNT(*) as cnt FROM assignments WHERE uploader_email = ?", (email,)).fetchone()[0]
     note_downloads = conn.execute(
         "SELECT COALESCE(SUM(download_count), 0) as cnt FROM notes WHERE uploader_email = ?",
         (email,),
     ).fetchone()[0]
     question_paper_downloads = conn.execute(
         "SELECT COALESCE(SUM(download_count), 0) as cnt FROM question_papers WHERE uploader_email = ?",
+        (email,),
+    ).fetchone()[0]
+    assignment_downloads = conn.execute(
+        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM assignments WHERE uploader_email = ?",
         (email,),
     ).fetchone()[0]
     note_views = conn.execute(
@@ -565,10 +770,14 @@ def update_profile(email=None):
         "SELECT COALESCE(SUM(view_count), 0) as cnt FROM question_papers WHERE uploader_email = ?",
         (email,),
     ).fetchone()[0]
+    assignment_views = conn.execute(
+        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM assignments WHERE uploader_email = ?",
+        (email,),
+    ).fetchone()[0]
     conn.close()
 
-    total_downloads = int(note_downloads or 0) + int(question_paper_downloads or 0)
-    total_views = int(note_views or 0) + int(question_paper_views or 0)
+    total_downloads = int(note_downloads or 0) + int(question_paper_downloads or 0) + int(assignment_downloads or 0)
+    total_views = int(note_views or 0) + int(question_paper_views or 0) + int(assignment_views or 0)
 
     profile_image = updated["profile_image"] or updated["avatar_filename"]
     profile = {
@@ -581,6 +790,7 @@ def update_profile(email=None):
         "profile_image": profile_image,
         "total_uploaded_notes": total_uploaded_notes or 0,
         "total_uploaded_question_papers": total_uploaded_question_papers or 0,
+        "total_uploaded_assignments": total_uploaded_assignments or 0,
         "total_downloads": total_downloads or 0,
         "total_views": total_views or 0,
     }

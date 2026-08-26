@@ -33,7 +33,9 @@ export default function EditNoteModal({ note, onClose, onSaved, type = "note" })
 
       const endpoint = type === "question"
         ? `${apiBaseUrl}/api/question-papers/${note.id}`
-        : `${apiBaseUrl}/api/notes/${note.id}`;
+        : type === "assignment"
+          ? `${apiBaseUrl}/api/assignments/${note.id}`
+          : `${apiBaseUrl}/api/notes/${note.id}`;
 
       const res = await fetch(endpoint, {
         method: "PUT",
@@ -59,7 +61,7 @@ export default function EditNoteModal({ note, onClose, onSaved, type = "note" })
     <div className="modal-overlay">
       <div className="modal-card">
         <header className="modal-header">
-          <h3>{type === "question" ? "Edit Question Paper" : "Edit Note"}</h3>
+          <h3>{type === "question" ? "Edit Question Paper" : type === "assignment" ? "Edit Assignment" : "Edit Note"}</h3>
           <button className="modal-close" onClick={onClose} aria-label="Close">✕</button>
         </header>
 
@@ -94,7 +96,7 @@ export default function EditNoteModal({ note, onClose, onSaved, type = "note" })
             <input name="subject" value={form.subject} onChange={handleChange} required />
           </label>
 
-          {type === "question" && (
+          {(type === "question" || type === "assignment") && (
             <label>
               Year
               <input name="year" value={form.year} onChange={handleChange} required />

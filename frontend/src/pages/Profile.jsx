@@ -399,6 +399,16 @@ function Profile() {
                 </div>
               </article>
 
+              <article className="profile-stat-card profile-stat-card--uploads">
+                <div className="profile-stat-card__icon">
+                  <UploadIcon />
+                </div>
+                <div>
+                  <p className="profile-stat-card__value">{profile.total_uploaded_assignments ?? 0}</p>
+                  <p className="profile-stat-card__label">Total Assignments Uploaded</p>
+                </div>
+              </article>
+
               <article className="profile-stat-card profile-stat-card--downloads">
                 <div className="profile-stat-card__icon">
                   <DownloadIcon />
