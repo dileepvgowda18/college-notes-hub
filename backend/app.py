@@ -116,6 +116,25 @@ def init_db():
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS question_papers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL,
+            college TEXT NOT NULL,
+            department TEXT NOT NULL,
+            semester TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            year TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            upload_date TEXT NOT NULL,
+            uploader_email TEXT,
+            download_count INTEGER NOT NULL DEFAULT 0,
+            view_count INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
     conn.commit()
     conn.close()
 init_db()
@@ -186,6 +205,78 @@ def get_trending():
     rows = conn.execute(query).fetchall()
     conn.close()
     return jsonify({"success": True, "notes": [dict(row) for row in rows]})
+
+
+@app.route("/api/question-papers", methods=["GET"])
+def get_question_papers():
+    uploader_email = request.args.get("uploader_email")
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+
+    query = "SELECT id, title, description, college, department, semester, subject, year, filename, upload_date, uploader_email, download_count, view_count FROM question_papers"
+    params = []
+    if uploader_email:
+        query += " WHERE uploader_email = ?"
+        params.append(uploader_email)
+    query += " ORDER BY id DESC"
+
+    papers = conn.execute(query, params).fetchall()
+    conn.close()
+
+    return jsonify([dict(paper) for paper in papers])
+
+
+@app.route("/api/upload-question-paper", methods=["POST"])
+def upload_question_paper():
+    title = request.form.get("title", "").strip()
+    description = request.form.get("description", "").strip()
+    college = request.form.get("college", "").strip()
+    department = request.form.get("department", "").strip()
+    semester = request.form.get("semester", "").strip()
+    subject = request.form.get("subject", "").strip()
+    year = request.form.get("year", "").strip()
+    pdf_file = request.files.get("pdf")
+
+    if not all([title, description, college, department, semester, subject, year]) or pdf_file is None:
+        return jsonify({"success": False, "message": "All fields are required"}), 400
+
+    if pdf_file.filename == "":
+        return jsonify({"success": False, "message": "No file selected"}), 400
+
+    if not pdf_file.filename.lower().endswith(".pdf"):
+        return jsonify({"success": False, "message": "Only PDF files are allowed"}), 400
+
+    original_name = pdf_file.filename
+    name, ext = os.path.splitext(original_name)
+    timestamp = datetime.utcnow().strftime("%Y%m%d%H%M%S")
+    stored_filename = f"{name}_{timestamp}{ext}" if ext else f"{name}_{timestamp}"
+    file_path = os.path.join(app.config["UPLOAD_FOLDER"], stored_filename)
+    pdf_file.save(file_path)
+
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    uploader_email = request.form.get("uploader_email", None)
+    conn.execute(
+        """
+        INSERT INTO question_papers (title, description, college, department, semester, subject, year, filename, upload_date, uploader_email)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            title,
+            description,
+            college,
+            department,
+            semester,
+            subject,
+            year,
+            stored_filename,
+            datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+            uploader_email,
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    return jsonify({"success": True, "message": "Question paper uploaded successfully"})
 
 
 @app.route("/api/upload-note", methods=["POST"])
@@ -323,12 +414,28 @@ def get_profile(email=None):
         conn.close()
         return jsonify({"success": False, "message": "User not found"}), 404
 
-    total_uploads = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = ?", (email,)).fetchone()[0]
-    total_downloads = conn.execute(
+    total_uploaded_notes = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = ?", (email,)).fetchone()[0]
+    total_uploaded_question_papers = conn.execute("SELECT COUNT(*) as cnt FROM question_papers WHERE uploader_email = ?", (email,)).fetchone()[0]
+    note_downloads = conn.execute(
         "SELECT COALESCE(SUM(download_count), 0) as cnt FROM notes WHERE uploader_email = ?",
         (email,),
     ).fetchone()[0]
+    question_paper_downloads = conn.execute(
+        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM question_papers WHERE uploader_email = ?",
+        (email,),
+    ).fetchone()[0]
+    note_views = conn.execute(
+        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM notes WHERE uploader_email = ?",
+        (email,),
+    ).fetchone()[0]
+    question_paper_views = conn.execute(
+        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM question_papers WHERE uploader_email = ?",
+        (email,),
+    ).fetchone()[0]
     conn.close()
+
+    total_downloads = int(note_downloads or 0) + int(question_paper_downloads or 0)
+    total_views = int(note_views or 0) + int(question_paper_views or 0)
 
     profile_image = user["profile_image"] or user["avatar_filename"]
     profile = {
@@ -339,9 +446,10 @@ def get_profile(email=None):
         "semester": user["semester"],
         "created_at": user["created_at"],
         "profile_image": profile_image,
-        "total_uploaded_notes": total_uploads or 0,
+        "total_uploaded_notes": total_uploaded_notes or 0,
+        "total_uploaded_question_papers": total_uploaded_question_papers or 0,
         "total_downloads": total_downloads or 0,
-        "total_views": user["total_views"] or 0,
+        "total_views": total_views or 0,
     }
 
     return jsonify({"success": True, "profile": profile})
@@ -382,12 +490,28 @@ def update_profile(email=None):
         "SELECT name, email, created_at, college, department, semester, profile_image, avatar_filename, total_downloads, total_views FROM users WHERE email = ?",
         (email,),
     ).fetchone()
-    total_uploads = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = ?", (email,)).fetchone()[0]
-    total_downloads = conn.execute(
+    total_uploaded_notes = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = ?", (email,)).fetchone()[0]
+    total_uploaded_question_papers = conn.execute("SELECT COUNT(*) as cnt FROM question_papers WHERE uploader_email = ?", (email,)).fetchone()[0]
+    note_downloads = conn.execute(
         "SELECT COALESCE(SUM(download_count), 0) as cnt FROM notes WHERE uploader_email = ?",
         (email,),
     ).fetchone()[0]
+    question_paper_downloads = conn.execute(
+        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM question_papers WHERE uploader_email = ?",
+        (email,),
+    ).fetchone()[0]
+    note_views = conn.execute(
+        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM notes WHERE uploader_email = ?",
+        (email,),
+    ).fetchone()[0]
+    question_paper_views = conn.execute(
+        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM question_papers WHERE uploader_email = ?",
+        (email,),
+    ).fetchone()[0]
     conn.close()
+
+    total_downloads = int(note_downloads or 0) + int(question_paper_downloads or 0)
+    total_views = int(note_views or 0) + int(question_paper_views or 0)
 
     profile_image = updated["profile_image"] or updated["avatar_filename"]
     profile = {
@@ -398,9 +522,10 @@ def update_profile(email=None):
         "semester": updated["semester"],
         "created_at": updated["created_at"],
         "profile_image": profile_image,
-        "total_uploaded_notes": total_uploads or 0,
+        "total_uploaded_notes": total_uploaded_notes or 0,
+        "total_uploaded_question_papers": total_uploaded_question_papers or 0,
         "total_downloads": total_downloads or 0,
-        "total_views": updated["total_views"] or 0,
+        "total_views": total_views or 0,
     }
 
     return jsonify({"success": True, "profile": profile})
@@ -715,11 +840,117 @@ def delete_comment(comment_id):
     return jsonify({"success": True, "message": "Comment deleted"})
 
 
+@app.route("/api/question-papers/<int:paper_id>", methods=["PUT"])
+def update_question_paper(paper_id):
+    data = request.get_json(silent=True) or {}
+    uploader_email = data.get("uploader_email")
+    title = data.get("title", "").strip()
+    description = data.get("description", "").strip()
+    college = data.get("college", "").strip()
+    department = data.get("department", "").strip()
+    semester = data.get("semester", "").strip()
+    subject = data.get("subject", "").strip()
+    year = data.get("year", "").strip()
+
+    if not all([title, description, college, department, semester, subject, year]):
+        return jsonify({"success": False, "message": "All fields are required"}), 400
+
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+    paper = conn.execute("SELECT uploader_email FROM question_papers WHERE id = ?", (paper_id,)).fetchone()
+    if paper is None:
+        conn.close()
+        return jsonify({"success": False, "message": "Question paper not found"}), 404
+
+    if uploader_email and paper["uploader_email"] != uploader_email:
+        conn.close()
+        return jsonify({"success": False, "message": "Unauthorized"}), 403
+
+    conn.execute(
+        """
+        UPDATE question_papers
+        SET title = ?, description = ?, college = ?, department = ?, semester = ?, subject = ?, year = ?
+        WHERE id = ?
+        """,
+        (title, description, college, department, semester, subject, year, paper_id),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"success": True, "message": "Question paper updated successfully"})
+
+
+@app.route("/api/question-papers/<int:paper_id>", methods=["DELETE"])
+def delete_question_paper(paper_id):
+    uploader_email = request.args.get("uploader_email")
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+    paper = conn.execute("SELECT filename, uploader_email FROM question_papers WHERE id = ?", (paper_id,)).fetchone()
+    if paper is None:
+        conn.close()
+        return jsonify({"success": False, "message": "Question paper not found"}), 404
+
+    if uploader_email and paper["uploader_email"] != uploader_email:
+        conn.close()
+        return jsonify({"success": False, "message": "Unauthorized"}), 403
+
+    conn.execute("DELETE FROM question_papers WHERE id = ?", (paper_id,))
+    conn.commit()
+    conn.close()
+
+    uploaded_file_path = os.path.join(app.config["UPLOAD_FOLDER"], paper["filename"])
+    if os.path.exists(uploaded_file_path):
+        os.remove(uploaded_file_path)
+
+    return jsonify({"success": True, "message": "Question paper deleted successfully"})
+
+
+@app.route("/api/question-papers/<int:paper_id>/view", methods=["POST"])
+def increment_question_paper_view(paper_id):
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+    paper = conn.execute("SELECT id, view_count, uploader_email FROM question_papers WHERE id = ?", (paper_id,)).fetchone()
+    if paper is None:
+        conn.close()
+        return jsonify({"success": False, "message": "Question paper not found"}), 404
+
+    new_count = (paper["view_count"] or 0) + 1
+    conn.execute("UPDATE question_papers SET view_count = ? WHERE id = ?", (new_count, paper_id))
+    if paper["uploader_email"]:
+        conn.execute(
+            "UPDATE users SET total_views = COALESCE(total_views, 0) + 1 WHERE email = ?",
+            (paper["uploader_email"],),
+        )
+    conn.commit()
+    conn.close()
+    return jsonify({"success": True, "view_count": new_count})
+
+
+@app.route("/api/question-papers/<int:paper_id>/download", methods=["POST"])
+def increment_question_paper_download(paper_id):
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+    paper = conn.execute("SELECT id, download_count, uploader_email FROM question_papers WHERE id = ?", (paper_id,)).fetchone()
+    if paper is None:
+        conn.close()
+        return jsonify({"success": False, "message": "Question paper not found"}), 404
+
+    new_count = (paper["download_count"] or 0) + 1
+    conn.execute("UPDATE question_papers SET download_count = ? WHERE id = ?", (new_count, paper_id))
+    if paper["uploader_email"]:
+        conn.execute(
+            "UPDATE users SET total_downloads = COALESCE(total_downloads, 0) + 1 WHERE email = ?",
+            (paper["uploader_email"],),
+        )
+    conn.commit()
+    conn.close()
+    return jsonify({"success": True, "download_count": new_count})
+
+
 @app.route("/api/notes/<int:note_id>/view", methods=["POST"])
 def increment_view(note_id):
     conn = sqlite3.connect(app.config["DB_PATH"])
     conn.row_factory = sqlite3.Row
-    row = conn.execute("SELECT id, view_count FROM notes WHERE id = ?", (note_id,)).fetchone()
+    row = conn.execute("SELECT id, view_count, uploader_email FROM notes WHERE id = ?", (note_id,)).fetchone()
     if row is None:
         conn.close()
         return jsonify({"success": False, "message": "Note not found"}), 404
@@ -727,6 +958,11 @@ def increment_view(note_id):
     try:
         new_count = (row[1] or 0) + 1
         conn.execute("UPDATE notes SET view_count = ? WHERE id = ?", (new_count, note_id))
+        if row["uploader_email"]:
+            conn.execute(
+                "UPDATE users SET total_views = COALESCE(total_views, 0) + 1 WHERE email = ?",
+                (row["uploader_email"],),
+            )
         conn.commit()
     except Exception:
         conn.close()

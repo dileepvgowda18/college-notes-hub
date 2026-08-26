@@ -1,7 +1,7 @@
 import { useState } from "react";
 import "../../styles/Notes.css";
 
-export default function EditNoteModal({ note, onClose, onSaved }) {
+export default function EditNoteModal({ note, onClose, onSaved, type = "note" }) {
   const [form, setForm] = useState({
     title: note.title || "",
     description: note.description || "",
@@ -9,6 +9,7 @@ export default function EditNoteModal({ note, onClose, onSaved }) {
     department: note.department || "",
     semester: note.semester || "",
     subject: note.subject || "",
+    year: note.year || "",
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -30,7 +31,11 @@ export default function EditNoteModal({ note, onClose, onSaved }) {
       const body = { ...form };
       if (uploader_email) body.uploader_email = uploader_email;
 
-      const res = await fetch(`${apiBaseUrl}/api/notes/${note.id}`, {
+      const endpoint = type === "question"
+        ? `${apiBaseUrl}/api/question-papers/${note.id}`
+        : `${apiBaseUrl}/api/notes/${note.id}`;
+
+      const res = await fetch(endpoint, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -54,7 +59,7 @@ export default function EditNoteModal({ note, onClose, onSaved }) {
     <div className="modal-overlay">
       <div className="modal-card">
         <header className="modal-header">
-          <h3>Edit Note</h3>
+          <h3>{type === "question" ? "Edit Question Paper" : "Edit Note"}</h3>
           <button className="modal-close" onClick={onClose} aria-label="Close">✕</button>
         </header>
 
@@ -88,6 +93,13 @@ export default function EditNoteModal({ note, onClose, onSaved }) {
             Subject
             <input name="subject" value={form.subject} onChange={handleChange} required />
           </label>
+
+          {type === "question" && (
+            <label>
+              Year
+              <input name="year" value={form.year} onChange={handleChange} required />
+            </label>
+          )}
 
           {error && <p className="notes-state notes-state--error">{error}</p>}
 

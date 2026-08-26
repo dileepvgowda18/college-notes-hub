@@ -73,6 +73,11 @@ function Navbar() {
                   </NavLink>
                 </li>
                 <li>
+                  <NavLink to="/question-papers" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
+                    Question Papers
+                  </NavLink>
+                </li>
+                <li>
                   <NavLink to="/profile" className={({ isActive }) => `navbar-link${isActive ? " active" : ""}`} onClick={closeMenu}>
                     Profile
                   </NavLink>

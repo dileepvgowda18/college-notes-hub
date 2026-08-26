@@ -4,6 +4,7 @@ import EditNoteModal from "../components/EditNoteModal/EditNoteModal";
 
 function MyUploads() {
   const [notes, setNotes] = useState([]);
+  const [questionPapers, setQuestionPapers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [userEmail, setUserEmail] = useState("");
@@ -15,12 +16,18 @@ function MyUploads() {
 
   const fetchUploads = async (email) => {
     try {
-      const response = await fetch(`${apiBaseUrl}/api/notes?uploader_email=${encodeURIComponent(email)}`);
-      if (!response.ok) {
+      const [notesResponse, papersResponse] = await Promise.all([
+        fetch(`${apiBaseUrl}/api/notes?uploader_email=${encodeURIComponent(email)}`),
+        fetch(`${apiBaseUrl}/api/question-papers?uploader_email=${encodeURIComponent(email)}`),
+      ]);
+
+      if (!notesResponse.ok || !papersResponse.ok) {
         throw new Error("Failed to load your uploads.");
       }
-      const data = await response.json();
-      setNotes(data || []);
+
+      const [notesData, papersData] = await Promise.all([notesResponse.json(), papersResponse.json()]);
+      setNotes(notesData || []);
+      setQuestionPapers(papersData || []);
     } catch (err) {
       setError(err.message || "Unable to load uploads.");
     } finally {
@@ -52,26 +59,109 @@ function MyUploads() {
     document.body.removeChild(anchor);
   };
 
-  const handleDelete = async (noteId) => {
-    const confirmDelete = window.confirm("Are you sure you want to delete this note?");
+  const handleDelete = async (noteId, type = "note") => {
+    const confirmDelete = window.confirm(type === "question" ? "Are you sure you want to delete this question paper?" : "Are you sure you want to delete this note?");
     if (!confirmDelete || !userEmail) return;
 
     try {
-      const response = await fetch(`${apiBaseUrl}/api/notes/${noteId}?uploader_email=${encodeURIComponent(userEmail)}`, {
+      const endpoint = type === "question"
+        ? `${apiBaseUrl}/api/question-papers/${noteId}?uploader_email=${encodeURIComponent(userEmail)}`
+        : `${apiBaseUrl}/api/notes/${noteId}?uploader_email=${encodeURIComponent(userEmail)}`;
+
+      const response = await fetch(endpoint, {
         method: "DELETE",
       });
       const result = await response.json();
       if (!response.ok || !result.success) {
         throw new Error(result.message || "Delete failed.");
       }
-      setNotes((prevNotes) => prevNotes.filter((note) => note.id !== noteId));
+      if (type === "question") {
+        setQuestionPapers((prev) => prev.filter((item) => item.id !== noteId));
+      } else {
+        setNotes((prevNotes) => prevNotes.filter((note) => note.id !== noteId));
+      }
     } catch (err) {
-      setError(err.message || "Unable to delete note.");
+      setError(err.message || "Unable to delete upload.");
     }
   };
 
   const handleEdit = (note) => {
     setEditNote(note);
+  };
+
+  const renderCard = (item, type) => {
+    const isQuestionPaper = type === "question";
+    return (
+      <article className="note-card" key={item.id}>
+        <div className="note-card__top">
+          <div className="note-icon">{isQuestionPaper ? "📝" : "📄"}</div>
+          <span className="note-badge">{item.department}</span>
+        </div>
+
+        <h3>{item.title}</h3>
+        <p className="note-description">{isQuestionPaper ? item.subject : item.subject}</p>
+
+        <div className="note-meta">
+          <span><strong>College:</strong> {item.college}</span>
+          <span><strong>Department:</strong> {item.department}</span>
+          <span><strong>Semester:</strong> {item.semester}</span>
+          {isQuestionPaper && item.year ? <span><strong>Year:</strong> {item.year}</span> : null}
+          <span><strong>Uploaded:</strong> {item.upload_date}</span>
+        </div>
+
+        <div className="note-actions">
+          <button
+            type="button"
+            className="note-action note-action--primary"
+            onClick={() => openPdf(item.filename)}
+          >
+            View PDF
+          </button>
+          <button
+            type="button"
+            className="note-action note-action--secondary"
+            onClick={() => downloadPdf(item.filename)}
+          >
+            Download
+          </button>
+          {isQuestionPaper ? (
+            <>
+              <button
+                type="button"
+                className="note-action note-action--secondary"
+                onClick={() => handleEdit(item)}
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                className="note-action note-action--secondary"
+                onClick={() => handleDelete(item.id, "question")}
+              >
+                Delete
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="note-action note-action--secondary"
+                onClick={() => handleEdit(item)}
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                className="note-action note-action--secondary"
+                onClick={() => handleDelete(item.id, "note")}
+              >
+                Delete
+              </button>
+            </>
+          )}
+        </div>
+      </article>
+    );
   };
 
   const updateNote = async (noteData) => {
@@ -113,67 +203,25 @@ function MyUploads() {
       {loading && <p className="notes-state">Loading uploads...</p>}
       {error && <p className="notes-state notes-state--error">{error}</p>}
 
-      {!loading && !error && notes.length === 0 && (
-        <p className="notes-state">No uploaded notes found.</p>
+      {!loading && !error && notes.length === 0 && questionPapers.length === 0 && (
+        <p className="notes-state">No uploaded notes or question papers found.</p>
       )}
 
       <section className="notes-grid">
-        {notes.map((note) => (
-          <article className="note-card" key={note.id}>
-            <div className="note-card__top">
-              <div className="note-icon">📄</div>
-              <span className="note-badge">{note.department}</span>
-            </div>
-
-            <h3>{note.title}</h3>
-            <p className="note-description">{note.subject}</p>
-
-            <div className="note-meta">
-              <span><strong>College:</strong> {note.college}</span>
-              <span><strong>Department:</strong> {note.department}</span>
-              <span><strong>Semester:</strong> {note.semester}</span>
-              <span><strong>Uploaded:</strong> {note.upload_date}</span>
-            </div>
-
-            <div className="note-actions">
-              <button
-                type="button"
-                className="note-action note-action--primary"
-                onClick={() => openPdf(note.filename)}
-              >
-                View PDF
-              </button>
-              <button
-                type="button"
-                className="note-action note-action--secondary"
-                onClick={() => downloadPdf(note.filename)}
-              >
-                Download
-              </button>
-              <button
-                type="button"
-                className="note-action note-action--secondary"
-                onClick={() => handleEdit(note)}
-              >
-                Edit
-              </button>
-              <button
-                type="button"
-                className="note-action note-action--secondary"
-                onClick={() => handleDelete(note.id)}
-              >
-                Delete
-              </button>
-            </div>
-          </article>
-        ))}
+        {notes.map((note) => renderCard(note, "note"))}
+        {questionPapers.map((paper) => renderCard(paper, "question"))}
       </section>
       {editNote && (
         <EditNoteModal
           note={editNote}
+          type={editNote?.year ? "question" : "note"}
           onClose={() => setEditNote(null)}
           onSaved={(updated) => {
-            setNotes((prev) => prev.map((n) => (n.id === updated.id ? { ...n, ...updated } : n)));
+            if (updated.year) {
+              setQuestionPapers((prev) => prev.map((paper) => (paper.id === updated.id ? { ...paper, ...updated } : paper)));
+            } else {
+              setNotes((prev) => prev.map((n) => (n.id === updated.id ? { ...n, ...updated } : n)));
+            }
             setEditNote(null);
           }}
         />

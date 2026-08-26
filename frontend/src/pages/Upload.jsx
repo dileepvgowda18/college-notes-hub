@@ -2,22 +2,34 @@ import { useState } from "react";
 import "../styles/Upload.css";
 
 function Upload() {
-  const [formData, setFormData] = useState({
+  const [uploadType, setUploadType] = useState("notes");
+  const emptyFormData = {
     title: "",
     description: "",
     college: "",
     department: "",
     semester: "",
     subject: "",
-  });
-  const [file, setFile] = useState(null);
+    year: "",
+  };
+  const [notesFormData, setNotesFormData] = useState({ ...emptyFormData });
+  const [questionPaperFormData, setQuestionPaperFormData] = useState({ ...emptyFormData });
+  const [notesFile, setNotesFile] = useState(null);
+  const [questionPaperFile, setQuestionPaperFile] = useState(null);
+  const [notesCustomCollege, setNotesCustomCollege] = useState("");
+  const [questionPaperCustomCollege, setQuestionPaperCustomCollege] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [isUploading, setIsUploading] = useState(false);
 
+  const formData = uploadType === "notes" ? notesFormData : questionPaperFormData;
+  const file = uploadType === "notes" ? notesFile : questionPaperFile;
+  const customCollege = uploadType === "notes" ? notesCustomCollege : questionPaperCustomCollege;
+
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
+    const updateFormData = uploadType === "notes" ? setNotesFormData : setQuestionPaperFormData;
+    updateFormData((prev) => ({ ...prev, [name]: value }));
     if (error) setError("");
     if (success) setSuccess("");
   };
@@ -26,32 +38,44 @@ function Upload() {
     const selectedFile = e.target.files[0];
 
     if (!selectedFile) {
-      setFile(null);
+      if (uploadType === "notes") setNotesFile(null);
+      else setQuestionPaperFile(null);
       setError("");
       return;
     }
 
     if (selectedFile.type !== "application/pdf") {
-      setFile(null);
+      if (uploadType === "notes") setNotesFile(null);
+      else setQuestionPaperFile(null);
       setError("Only PDF files are allowed.");
       return;
     }
 
-    setFile(selectedFile);
+    if (uploadType === "notes") setNotesFile(selectedFile);
+    else setQuestionPaperFile(selectedFile);
     setError("");
+    if (success) setSuccess("");
+  };
+
+  const handleCustomCollegeChange = (e) => {
+    const updateCustomCollege = uploadType === "notes" ? setNotesCustomCollege : setQuestionPaperCustomCollege;
+    updateCustomCollege(e.target.value);
+    if (error) setError("");
     if (success) setSuccess("");
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const collegeValue = formData.college === "Other" ? customCollege.trim() : formData.college;
 
     if (
       !formData.title.trim() ||
       !formData.description.trim() ||
-      !formData.college ||
+      !collegeValue ||
       !formData.department ||
       !formData.semester ||
       !formData.subject ||
+      (uploadType === "question" && !formData.year) ||
       !file
     ) {
       setError("Please fill in all fields and upload a PDF file.");
@@ -66,10 +90,11 @@ function Upload() {
     const uploadData = new FormData();
     uploadData.append("title", formData.title);
     uploadData.append("description", formData.description);
-    uploadData.append("college", formData.college);
+    uploadData.append("college", collegeValue);
     uploadData.append("department", formData.department);
     uploadData.append("semester", formData.semester);
     uploadData.append("subject", formData.subject);
+    if (uploadType === "question") uploadData.append("year", formData.year);
     uploadData.append("pdf", file);
     const userEmail = window.localStorage.getItem("userEmail");
     if (userEmail) {
@@ -77,7 +102,8 @@ function Upload() {
     }
 
     try {
-      const response = await fetch("http://127.0.0.1:5000/api/upload-note", {
+      const endpoint = uploadType === "notes" ? "upload-note" : "upload-question-paper";
+      const response = await fetch(`http://127.0.0.1:5000/api/${endpoint}`, {
         method: "POST",
         body: uploadData,
       });
@@ -88,16 +114,16 @@ function Upload() {
         throw new Error(result.message || "Upload failed.");
       }
 
-      setSuccess("Note uploaded successfully!");
-      setFormData({
-        title: "",
-        description: "",
-        college: "",
-        department: "",
-        semester: "",
-        subject: "",
-      });
-      setFile(null);
+      setSuccess(uploadType === "notes" ? "Note uploaded successfully!" : "Question paper uploaded successfully!");
+      if (uploadType === "notes") {
+        setNotesFormData({ ...emptyFormData });
+        setNotesFile(null);
+        setNotesCustomCollege("");
+      } else {
+        setQuestionPaperFormData({ ...emptyFormData });
+        setQuestionPaperFile(null);
+        setQuestionPaperCustomCollege("");
+      }
       e.target.reset();
     } catch (err) {
       setError(err.message || "Upload failed. Please try again.");
@@ -109,27 +135,47 @@ function Upload() {
   return (
     <div className="upload-page">
       <div className="upload-card">
+        <div className="upload-tabs" role="tablist" aria-label="Upload type">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={uploadType === "notes"}
+            className={`upload-tab${uploadType === "notes" ? " active" : ""}`}
+            onClick={() => { setUploadType("notes"); setError(""); setSuccess(""); }}
+          >
+            <span aria-hidden="true">📚</span> Upload Notes
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={uploadType === "question"}
+            className={`upload-tab${uploadType === "question" ? " active" : ""}`}
+            onClick={() => { setUploadType("question"); setError(""); setSuccess(""); }}
+          >
+            <span aria-hidden="true">📄</span> Upload Question Paper
+          </button>
+        </div>
         <div className="upload-header">
           <span className="upload-badge">Share knowledge</span>
-          <h1>Upload Notes</h1>
-          <p>Upload your study material for others in your college community.</p>
+          <h1>{uploadType === "notes" ? "Upload Notes" : "Upload Question Paper"}</h1>
+          <p>Share study material with others in your college community.</p>
         </div>
 
         <form className="upload-form" onSubmit={handleSubmit}>
           <div className="upload-field">
-            <label htmlFor="title">Note Title</label>
+            <label htmlFor="title">{uploadType === "notes" ? "Note Title" : "Question Paper Title"}</label>
             <input
               id="title"
               name="title"
               type="text"
-              placeholder="Enter note title"
+              placeholder={uploadType === "notes" ? "Enter note title" : "Enter question paper title"}
               value={formData.title}
               onChange={handleChange}
               required
             />
           </div>
 
-          <div className="upload-field">
+          {uploadType === "question" && <div className="upload-field">
             <label htmlFor="description">Description</label>
             <textarea
               id="description"
@@ -140,7 +186,7 @@ function Upload() {
               onChange={handleChange}
               required
             />
-          </div>
+          </div>}
 
           <div className="upload-row">
             <div className="upload-field">
@@ -150,7 +196,21 @@ function Upload() {
                 <option value="ABC College">ABC College</option>
                 <option value="XYZ Institute">XYZ Institute</option>
                 <option value="PQR University">PQR University</option>
+                <option value="Other">Other</option>
               </select>
+              {formData.college === "Other" && (
+                <div className="upload-custom-college">
+                  <label htmlFor="customCollege">Enter College Name</label>
+                  <input
+                    id="customCollege"
+                    type="text"
+                    placeholder="Enter your college name"
+                    value={customCollege}
+                    onChange={handleCustomCollegeChange}
+                    required
+                  />
+                </div>
+              )}
             </div>
 
             <div className="upload-field">
@@ -194,6 +254,19 @@ function Upload() {
             </div>
           </div>
 
+          <div className="upload-field">
+            <label htmlFor="year">Year</label>
+            <input
+              id="year"
+              name="year"
+              type="text"
+              placeholder="Enter year"
+              value={formData.year}
+              onChange={handleChange}
+              required
+            />
+          </div>
+
           <div className="upload-field upload-file">
             <label htmlFor="pdfFile">PDF Upload</label>
             <input id="pdfFile" type="file" accept="application/pdf" onChange={handleFileChange} required />
@@ -209,7 +282,7 @@ function Upload() {
           {success && <p className="upload-success">{success}</p>}
 
           <button className="upload-button" type="submit" disabled={isUploading}>
-            {isUploading ? "Uploading..." : "Upload Notes"}
+            {isUploading ? "Uploading..." : uploadType === "notes" ? "Upload Notes" : "Upload Question Paper"}
           </button>
         </form>
       </div>
