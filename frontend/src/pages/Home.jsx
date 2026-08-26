@@ -5,10 +5,11 @@ import LatestNotes from "../components/LatestNotes/LatestNotes";
 import Stats from "../components/Stats/Stats";
 import CTA from "../components/CTA/CTA";
 import Footer from "../components/Footer/Footer";
+import "../styles/Home.css";
 
 function Home() {
   return (
-    <>
+    <div className="home-page">
       <Hero />
       <Features />
       <Categories />
@@ -16,7 +17,7 @@ function Home() {
       <Stats />
       <CTA />
       <Footer />
-    </>
+    </div>
   );
 }
 

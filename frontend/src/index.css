@@ -35,26 +35,6 @@
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
-
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
-}
-
 body {
   margin: 0;
   background: var(--background);
@@ -199,7 +179,6 @@ p {
 [data-theme="dark"] .latest-note-card,
 [data-theme="dark"] .cta-card,
 [data-theme="dark"] .hero-card,
-[data-theme="dark"] .hero-content,
 [data-theme="dark"] .stat-card,
 [data-theme="dark"] .footer-section,
 [data-theme="dark"] .college-select__options {
@@ -287,6 +266,72 @@ p {
 [data-theme="dark"] .note-badge {
   background: #2b3b52;
   color: #bfdbfe;
+}
+
+[data-theme="dark"] .hero {
+  background:
+    radial-gradient(circle at 82% 18%, rgba(96, 165, 250, 0.18), transparent 28%),
+    linear-gradient(135deg, #172235 0%, #1e3a5f 100%);
+}
+
+[data-theme="dark"] .hero h1,
+[data-theme="dark"] .hero-resource-panel li {
+  color: var(--text-h);
+}
+
+[data-theme="dark"] .hero p,
+[data-theme="dark"] .hero-resource-panel > p,
+[data-theme="dark"] .hero-resource-panel__footer {
+  color: var(--text-secondary);
+}
+
+[data-theme="dark"] .hero-badge,
+[data-theme="dark"] .hero-resource-panel {
+  background: rgba(31, 41, 55, 0.76);
+  border-color: var(--border);
+}
+
+[data-theme="dark"] .hero-resource-panel li {
+  border-color: var(--border);
+}
+
+[data-theme="dark"] .hero-resource-panel__header,
+[data-theme="dark"] .hero-resource-panel li strong {
+  color: #bfdbfe;
+}
+
+[data-theme="dark"] .features,
+[data-theme="dark"] .latest-notes {
+  background: #172235;
+}
+
+[data-theme="dark"] .categories {
+  background: #111827;
+}
+
+[data-theme="dark"] .features h2,
+[data-theme="dark"] .categories h2,
+[data-theme="dark"] .latest-notes h2,
+[data-theme="dark"] .feature-card p,
+[data-theme="dark"] .category-card p,
+[data-theme="dark"] .note-card p {
+  color: var(--text-secondary);
+}
+
+[data-theme="dark"] .feature-card,
+[data-theme="dark"] .category-card,
+[data-theme="dark"] .note-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+
+[data-theme="dark"] .cta,
+[data-theme="dark"] .stats {
+  background: linear-gradient(135deg, #1e3a8a, #1d4ed8);
+}
+
+[data-theme="dark"] .footer {
+  background: #0b1220;
 }
 
 html,
