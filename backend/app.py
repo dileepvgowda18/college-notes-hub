@@ -18,6 +18,24 @@ app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 app.config["PROFILE_UPLOAD_FOLDER"] = PROFILE_UPLOAD_FOLDER
 app.config["DB_PATH"] = DB_PATH
 
+KARNATAKA_ENGINEERING_COLLEGES = [
+    ("B.M.S. College of Engineering", "Bengaluru", "VTU"),
+    ("Bangalore Institute of Technology", "Bengaluru", "VTU"),
+    ("BMS Institute of Technology and Management", "Bengaluru", "VTU"),
+    ("CMR Institute of Technology", "Bengaluru", "VTU"),
+    ("Dayananda Sagar College of Engineering", "Bengaluru", "VTU"),
+    ("KLE Technological University", "Hubballi", "KLE Technological University"),
+    ("M.S. Ramaiah Institute of Technology", "Bengaluru", "VTU"),
+    ("National Institute of Engineering", "Mysuru", "VTU"),
+    ("Nitte Meenakshi Institute of Technology", "Bengaluru", "VTU"),
+    ("R. V. College of Engineering", "Bengaluru", "VTU"),
+    ("Siddaganga Institute of Technology", "Tumakuru", "VTU"),
+    ("University Visvesvaraya College of Engineering", "Bengaluru", "Bengaluru City University"),
+    ("JSS Science and Technology University", "Mysuru", "JSS Science and Technology University"),
+    ("Karnataka Institute of Technology", "Hubballi", "VTU"),
+    ("SDM College of Engineering and Technology", "Dharwad", "VTU"),
+]
+
 
 def init_db():
     conn = sqlite3.connect(DB_PATH)
@@ -135,6 +153,24 @@ def init_db():
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS colleges (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            district TEXT,
+            university TEXT,
+            state TEXT DEFAULT 'Karnataka'
+        )
+        """
+    )
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO colleges (name, district, university, state)
+        VALUES (?, ?, ?, 'Karnataka')
+        """,
+        KARNATAKA_ENGINEERING_COLLEGES,
+    )
     conn.commit()
     conn.close()
 init_db()
@@ -144,6 +180,27 @@ def home():
     return jsonify({
         "message": "Backend connected successfully!"
     })
+
+@app.route("/api/colleges", methods=["GET"])
+def get_colleges():
+    search = request.args.get("search", "").strip()
+    district = request.args.get("district", "").strip()
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+
+    query = "SELECT id, name, district, university, state FROM colleges WHERE state = 'Karnataka'"
+    params = []
+    if search:
+        query += " AND name LIKE ?"
+        params.append(f"%{search}%")
+    if district:
+        query += " AND district = ?"
+        params.append(district)
+    query += " ORDER BY name COLLATE NOCASE LIMIT 50"
+
+    colleges = conn.execute(query, params).fetchall()
+    conn.close()
+    return jsonify([dict(college) for college in colleges])
 
 @app.route("/api/notes", methods=["GET"])
 def get_notes():

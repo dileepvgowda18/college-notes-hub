@@ -1,5 +1,6 @@
 import { useState } from "react";
 import "../styles/Upload.css";
+import CollegeSelect from "../components/CollegeSelect/CollegeSelect";
 
 function Upload() {
   const [uploadType, setUploadType] = useState("notes");
@@ -54,13 +55,6 @@ function Upload() {
     if (uploadType === "notes") setNotesFile(selectedFile);
     else setQuestionPaperFile(selectedFile);
     setError("");
-    if (success) setSuccess("");
-  };
-
-  const handleCustomCollegeChange = (e) => {
-    const updateCustomCollege = uploadType === "notes" ? setNotesCustomCollege : setQuestionPaperCustomCollege;
-    updateCustomCollege(e.target.value);
-    if (error) setError("");
     if (success) setSuccess("");
   };
 
@@ -175,7 +169,7 @@ function Upload() {
             />
           </div>
 
-          {uploadType === "question" && <div className="upload-field">
+          <div className="upload-field">
             <label htmlFor="description">Description</label>
             <textarea
               id="description"
@@ -186,31 +180,28 @@ function Upload() {
               onChange={handleChange}
               required
             />
-          </div>}
+          </div>
 
           <div className="upload-row">
             <div className="upload-field">
-              <label htmlFor="college">College Name</label>
-              <select id="college" name="college" value={formData.college} onChange={handleChange} required>
-                <option value="">Select college</option>
-                <option value="ABC College">ABC College</option>
-                <option value="XYZ Institute">XYZ Institute</option>
-                <option value="PQR University">PQR University</option>
-                <option value="Other">Other</option>
-              </select>
-              {formData.college === "Other" && (
-                <div className="upload-custom-college">
-                  <label htmlFor="customCollege">Enter College Name</label>
-                  <input
-                    id="customCollege"
-                    type="text"
-                    placeholder="Enter your college name"
-                    value={customCollege}
-                    onChange={handleCustomCollegeChange}
-                    required
-                  />
-                </div>
-              )}
+              <CollegeSelect
+                id={`${uploadType}-college`}
+                value={formData.college}
+                onChange={(value) => {
+                  handleChange({ target: { name: "college", value } });
+                  if (value !== "Other") {
+                    const clearCustomCollege = uploadType === "notes" ? setNotesCustomCollege : setQuestionPaperCustomCollege;
+                    clearCustomCollege("");
+                  }
+                }}
+                customValue={customCollege}
+                onCustomChange={(event) => {
+                  const updateCustomCollege = uploadType === "notes" ? setNotesCustomCollege : setQuestionPaperCustomCollege;
+                  updateCustomCollege(event.target.value);
+                  if (error) setError("");
+                  if (success) setSuccess("");
+                }}
+              />
             </div>
 
             <div className="upload-field">

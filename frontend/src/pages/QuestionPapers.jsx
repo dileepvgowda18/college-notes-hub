@@ -15,6 +15,7 @@ function QuestionPapers() {
   const [subject, setSubject] = useState("All");
   const [yearFilter, setYearFilter] = useState("All");
   const [sortBy, setSortBy] = useState("Newest");
+  const [colleges, setColleges] = useState([]);
   const apiBaseUrl = "http://127.0.0.1:5000";
   const { user } = useAuth();
   const [editPaper, setEditPaper] = useState(null);
@@ -34,6 +35,16 @@ function QuestionPapers() {
       }
     };
     fetchPapers();
+  }, []);
+
+  useEffect(() => {
+    const fetchColleges = async () => {
+      try {
+        const res = await fetch(`${apiBaseUrl}/api/colleges`);
+        if (res.ok) setColleges(await res.json());
+      } catch {}
+    };
+    fetchColleges();
   }, []);
 
   const resetFilters = () => {
@@ -134,7 +145,7 @@ function QuestionPapers() {
         <div className="notes-toolbar__filters">
           <select value={college} onChange={(e) => setCollege(e.target.value)}>
             <option value="All">All Colleges</option>
-            {Array.from(new Set(papers.map((p) => p.college))).map((c) => (
+            {Array.from(new Set([...colleges.map((c) => c.name), ...papers.map((p) => p.college)])).sort((a, b) => a.localeCompare(b)).map((c) => (
               <option key={c} value={c}>{c}</option>
             ))}
           </select>
