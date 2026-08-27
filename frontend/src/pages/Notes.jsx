@@ -25,6 +25,7 @@ function Notes() {
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [selectedNote, setSelectedNote] = useState(null);
   const [commentCounts, setCommentCounts] = useState({});
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const fetchCommentCounts = async () => {
     try {
@@ -121,26 +122,22 @@ function Notes() {
     document.body.removeChild(anchor);
   };
 
-  useEffect(() => {
-    const fetchNotes = async () => {
-      try {
-        const response = await fetch("http://127.0.0.1:5000/api/notes");
+  const fetchNotes = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch("http://127.0.0.1:5000/api/notes");
+      if (!response.ok) throw new Error("Failed to load notes");
+      const data = await response.json();
+      setNotes(data || []);
+    } catch (err) {
+      setError(err.message || "Unable to load notes");
+    } finally {
+      setLoading(false);
+    }
+  };
 
-        if (!response.ok) {
-          throw new Error("Failed to load notes");
-        }
-
-        const data = await response.json();
-        setNotes(data || []);
-      } catch (err) {
-        setError(err.message || "Unable to load notes");
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchNotes();
-  }, []);
+  useEffect(() => { fetchNotes(); }, []);
 
   // Load user's favorites
   useEffect(() => {
@@ -268,37 +265,41 @@ function Notes() {
       return a.title.localeCompare(b.title);
     });
 
+  const filtersActive = Boolean(search || college !== "All" || department !== "All" || semester !== "All" || subject !== "All");
+
   return (
     <div className="notes-page">
       <section className="notes-hero">
         <div className="notes-hero__content">
-          <span className="notes-pill">Academic resources</span>
-          <h1>Find quality notes for every subject.</h1>
-          <p>Browse trusted study material from your college community and download what you need in seconds.</p>
+          <span className="notes-pill">Study notes</span>
+          <h1>Find notes that move your studies forward.</h1>
+          <p>Find useful notes shared by students in your college community.</p>
+          {!loading && !error && <span className="notes-hero__stat">Explore {notes.length} notes from your college community</span>}
         </div>
       </section>
 
       <section className="notes-toolbar">
         <div className="notes-toolbar__top">
           <div className="notes-toolbar__search">
+            <span className="notes-search-icon" aria-hidden="true">⌕</span>
             <input
               type="text"
-              placeholder="Search notes by title, subject, college, department, or semester"
+              placeholder="Search notes by title, subject, college..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+            {search && <button type="button" className="notes-search-clear" onClick={() => setSearch("")} aria-label="Clear search">×</button>}
           </div>
 
-          <button
-            type="button"
-            className="notes-toolbar__reset"
-            onClick={resetFilters}
-          >
-            Reset Filters
-          </button>
+          <div className="notes-toolbar__actions">
+            <button type="button" className="notes-filter-toggle" onClick={() => setFiltersOpen((open) => !open)} aria-expanded={filtersOpen}>
+              <span aria-hidden="true">☷</span> Filters
+            </button>
+            {filtersActive && <button type="button" className="notes-toolbar__reset" onClick={resetFilters}>Clear Filters</button>}
+          </div>
         </div>
 
-        <div className="notes-toolbar__filters">
+        <div className={`notes-toolbar__filters${filtersOpen ? " is-open" : ""}`}>
           <select value={college} onChange={(e) => setCollege(e.target.value)}>
             <option value="All">All Colleges</option>
             {Array.from(new Set(notes.map((note) => note.college))).map((collegeOption) => (
@@ -342,11 +343,13 @@ function Notes() {
         </div>
       </section>
 
-      {loading && <p className="notes-state">Loading notes...</p>}
-      {error && <p className="notes-state notes-state--error">{error}</p>}
+      {loading && <section className="notes-grid notes-grid--skeleton" aria-label="Loading notes">
+        {[1, 2, 3, 4].map((item) => <article className="note-skeleton" key={item}><span /><span /><span /><span /></article>)}
+      </section>}
+      {error && <div className="notes-state notes-state--error"><strong>Unable to load notes</strong><span>Please try again.</span><button type="button" onClick={fetchNotes}>Try Again</button></div>}
 
       {!loading && !error && filteredNotes.length === 0 && (
-        <p className="notes-state">No matching notes found.</p>
+        <div className="notes-empty"><div className="notes-empty__icon" aria-hidden="true">📚</div><h2>No notes found</h2><p>Try changing your search or filters.</p>{filtersActive && <button type="button" className="note-action note-action--primary" onClick={resetFilters}>Clear Filters</button>}</div>
       )}
 
       <section className="notes-grid">
