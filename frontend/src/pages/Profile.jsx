@@ -14,7 +14,7 @@ const DEPARTMENTS = [
 ];
 
 function formatDate(dateString) {
-  if (!dateString) return "—";
+  if (!dateString) return "Not provided";
   const date = new Date(dateString.replace(" ", "T"));
   if (Number.isNaN(date.getTime())) return dateString;
   return date.toLocaleDateString("en-US", {
@@ -57,6 +57,15 @@ function ViewIcon() {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
       <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" strokeLinecap="round" strokeLinejoin="round" />
       <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+function DocumentIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <path d="M6 3h8l4 4v14H6z" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M14 3v5h5M9 13h6M9 17h6" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -168,9 +177,9 @@ function Profile() {
           department: data.profile.department || "",
           semester: data.profile.semester || "",
         });
+      } else {
       }
     } catch (err) {
-      // keep existing profile on refresh failure
     } finally {
       setLoading(false);
     }
@@ -283,9 +292,11 @@ function Profile() {
     return (
       <div className="profile-page">
         <div className="profile-page__inner">
-          <div className="profile-loading">
-            <div className="profile-loading__spinner" />
-            <p>Loading your profile...</p>
+          <div className="profile-loading profile-loading--skeleton" aria-label="Loading profile">
+            <div className="profile-skeleton profile-skeleton--avatar" />
+            <div className="profile-skeleton profile-skeleton--title" />
+            <div className="profile-skeleton profile-skeleton--line" />
+            <div className="profile-skeleton profile-skeleton--line profile-skeleton--short" />
           </div>
         </div>
       </div>
@@ -296,7 +307,7 @@ function Profile() {
     return (
       <div className="profile-page">
         <div className="profile-page__inner">
-          <div className="profile-empty">No profile data available.</div>
+          <div className="profile-empty"><h2>Unable to load profile</h2><p>Please try again.</p><button type="button" className="profile-btn profile-btn--primary" onClick={fetchProfile}>Try Again</button></div>
         </div>
       </div>
     );
@@ -332,8 +343,9 @@ function Profile() {
 
             <div className="profile-header-card__info">
               <p className="profile-header-card__label">Student Profile</p>
-              <h1>{profile.name}</h1>
-              <p className="profile-header-card__email">{profile.email}</p>
+              <h1>{profile.name || "Student"}</h1>
+              <p className="profile-header-card__email">{profile.email || "Not provided"}</p>
+              <p className="profile-header-card__college">{profile.college || "Not provided"}</p>
               <p className="profile-header-card__meta">
                 <span>Member since</span>
                 <strong>{formatDate(profile.created_at)}</strong>
@@ -369,15 +381,15 @@ function Profile() {
             <dl className="profile-info-list">
               <div className="profile-info-list__item">
                 <dt>College</dt>
-                <dd>{profile.college || <span className="profile-muted">Not set</span>}</dd>
+                <dd>{profile.college || <span className="profile-muted">Not provided</span>}</dd>
               </div>
               <div className="profile-info-list__item">
                 <dt>Department</dt>
-                <dd>{profile.department || <span className="profile-muted">Not set</span>}</dd>
+                <dd>{profile.department || <span className="profile-muted">Not provided</span>}</dd>
               </div>
               <div className="profile-info-list__item">
                 <dt>Semester</dt>
-                <dd>{profile.semester || <span className="profile-muted">Not set</span>}</dd>
+                <dd>{profile.semester || <span className="profile-muted">Not provided</span>}</dd>
               </div>
             </dl>
           </section>
@@ -389,7 +401,7 @@ function Profile() {
             </header>
 
             <div className="profile-stats-grid">
-              <article className="profile-stat-card profile-stat-card--uploads">
+              <article className="profile-stat-card profile-stat-card--question-papers">
                 <div className="profile-stat-card__icon">
                   <UploadIcon />
                 </div>
@@ -401,11 +413,21 @@ function Profile() {
 
               <article className="profile-stat-card profile-stat-card--uploads">
                 <div className="profile-stat-card__icon">
+                  <DocumentIcon />
+                </div>
+                <div>
+                  <p className="profile-stat-card__value">{profile.total_uploaded_question_papers ?? 0}</p>
+                  <p className="profile-stat-card__label">Question Papers Uploaded</p>
+                </div>
+              </article>
+
+              <article className="profile-stat-card profile-stat-card--assignments">
+                <div className="profile-stat-card__icon">
                   <UploadIcon />
                 </div>
                 <div>
                   <p className="profile-stat-card__value">{profile.total_uploaded_assignments ?? 0}</p>
-                  <p className="profile-stat-card__label">Total Assignments Uploaded</p>
+                  <p className="profile-stat-card__label">Assignments Uploaded</p>
                 </div>
               </article>
 
