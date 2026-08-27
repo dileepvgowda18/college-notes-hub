@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import "../styles/Notes.css";
+import "../styles/QuestionPapers.css";
 import EditNoteModal from "../components/EditNoteModal/EditNoteModal";
 import { useAuth } from "../context/AuthContext";
 
@@ -19,23 +20,25 @@ function QuestionPapers() {
   const apiBaseUrl = "http://127.0.0.1:5000";
   const { user } = useAuth();
   const [editPaper, setEditPaper] = useState(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const navigate = useNavigate();
 
-  useEffect(() => {
-    const fetchPapers = async () => {
-      try {
-        const res = await fetch(`${apiBaseUrl}/api/question-papers`);
-        if (!res.ok) throw new Error("Failed to load question papers");
-        const data = await res.json();
-        setPapers(data || []);
-      } catch (err) {
-        setError(err.message || "Unable to load question papers");
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchPapers();
-  }, []);
+  const fetchPapers = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/question-papers`);
+      if (!res.ok) throw new Error("Failed to load question papers");
+      const data = await res.json();
+      setPapers(data || []);
+    } catch (err) {
+      setError(err.message || "Unable to load question papers");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { fetchPapers(); }, []);
 
   useEffect(() => {
     const fetchColleges = async () => {
@@ -116,33 +119,41 @@ function QuestionPapers() {
     })
     .sort((a, b) => (sortBy === "Newest" ? b.id - a.id : a.title.localeCompare(b.title)));
 
+  const filtersActive = Boolean(search || college !== "All" || department !== "All" || semester !== "All" || subject !== "All" || yearFilter !== "All");
+
   return (
-    <div className="notes-page">
+    <div className="notes-page question-papers-page">
       <section className="notes-hero">
         <div className="notes-hero__content">
           <span className="notes-pill">Question Papers</span>
-          <h1>Find past question papers</h1>
-          <p>Search and download previous years' question papers shared by your peers.</p>
+          <h1>Prepare smarter with past papers.</h1>
+          <p>Find previous year question papers and prepare smarter for your exams.</p>
+          {!loading && !error && <span className="notes-hero__stat">Explore {papers.length} papers from your college community</span>}
         </div>
       </section>
 
       <section className="notes-toolbar">
         <div className="notes-toolbar__top">
           <div className="notes-toolbar__search">
+            <span className="notes-search-icon" aria-hidden="true">⌕</span>
             <input
               type="text"
-              placeholder="Search by title, subject, college, department, or year"
+              placeholder="Search question papers by subject, college, year..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+            {search && <button type="button" className="notes-search-clear" onClick={() => setSearch("")} aria-label="Clear search">×</button>}
           </div>
 
-          <button type="button" className="notes-toolbar__reset" onClick={resetFilters}>
-            Clear Filters
-          </button>
+          <div className="notes-toolbar__actions">
+            <button type="button" className="notes-filter-toggle" onClick={() => setFiltersOpen((open) => !open)} aria-expanded={filtersOpen}>
+              <span aria-hidden="true">☷</span> Filters
+            </button>
+            {filtersActive && <button type="button" className="notes-toolbar__reset" onClick={resetFilters}>Clear Filters</button>}
+          </div>
         </div>
 
-        <div className="notes-toolbar__filters">
+        <div className={`notes-toolbar__filters${filtersOpen ? " is-open" : ""}`}>
           <select value={college} onChange={(e) => setCollege(e.target.value)}>
             <option value="All">All Colleges</option>
             {Array.from(new Set([...colleges.map((c) => c.name), ...papers.map((p) => p.college)])).sort((a, b) => a.localeCompare(b)).map((c) => (
@@ -185,19 +196,18 @@ function QuestionPapers() {
         </div>
       </section>
 
-      {loading && <p className="notes-state">Loading question papers...</p>}
-      {error && <p className="notes-state notes-state--error">{error}</p>}
+      {loading && <section className="notes-grid notes-grid--skeleton" aria-label="Loading question papers">
+        {[1, 2, 3, 4].map((item) => <article className="note-skeleton" key={item}><span /><span /><span /><span /></article>)}
+      </section>}
+      {error && <div className="notes-state notes-state--error"><strong>Unable to load question papers</strong><span>Please try again.</span><button type="button" onClick={fetchPapers}>Try Again</button></div>}
 
       {!loading && !error && filtered.length === 0 && (
         <div className="notes-empty">
-          <div style={{ fontSize: "3rem" }}>📄</div>
-          <h3>No Question Papers Available</h3>
-          <p>Be the first student to upload a question paper.</p>
-          <div style={{ marginTop: "1rem" }}>
-            <button className="note-action note-action--primary" onClick={() => navigate("/upload")}>
-              Upload Question Paper
-            </button>
-          </div>
+          <div className="notes-empty__icon" aria-hidden="true">📄</div>
+          <h2>No Question Papers Found</h2>
+          <p>Try changing your search or filters.</p>
+          {filtersActive && <button type="button" className="note-action note-action--primary" onClick={resetFilters}>Clear Filters</button>}
+          <button className="note-action note-action--secondary" onClick={() => navigate("/upload")}>Upload Question Paper</button>
         </div>
       )}
 
@@ -209,9 +219,11 @@ function QuestionPapers() {
                 <div className="note-icon">📄</div>
                 <span className="note-badge">{paper.department}</span>
               </div>
+              <span className="question-paper-year">{paper.year}</span>
             </div>
 
             <h3>{paper.title}</h3>
+            <p className="question-paper-subject">{paper.subject}</p>
             <p className="note-description">{paper.description}</p>
 
             <div className="note-meta">
@@ -226,8 +238,8 @@ function QuestionPapers() {
             </div>
 
             <div className="note-actions">
-              <button className="note-action note-action--primary" onClick={() => openPdf(paper)}>View PDF</button>
-              <button className="note-action note-action--secondary" onClick={() => downloadPdf(paper)}>Download PDF</button>
+              <button type="button" className="note-action note-action--primary" onClick={() => openPdf(paper)}>View PDF</button>
+              <button type="button" className="note-action note-action--secondary" onClick={() => downloadPdf(paper)}>Download PDF</button>
               {user && user.email === paper.uploader_email && (
                 <>
                   <button className="note-action" onClick={() => setEditPaper(paper)}>Edit</button>
