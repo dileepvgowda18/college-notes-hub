@@ -1,6 +1,11 @@
 import os
+import re
 import sqlite3
+import hashlib
+import secrets
+import smtplib
 from datetime import datetime
+from email.message import EmailMessage
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -17,6 +22,40 @@ os.makedirs(PROFILE_UPLOAD_FOLDER, exist_ok=True)
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 app.config["PROFILE_UPLOAD_FOLDER"] = PROFILE_UPLOAD_FOLDER
 app.config["DB_PATH"] = DB_PATH
+app.config["FRONTEND_URL"] = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+app.config["RESET_TOKEN_MINUTES"] = int(os.getenv("RESET_TOKEN_MINUTES", "45"))
+
+RESET_REQUESTS = {}
+RESET_RATE_LIMIT_SECONDS = int(os.getenv("RESET_RATE_LIMIT_SECONDS", "60"))
+RESET_RESPONSE = "If an account exists for this email, a password reset link has been sent."
+
+
+def hash_reset_token(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def send_reset_email(email, reset_url):
+    host = os.getenv("MAIL_SERVER")
+    username = os.getenv("MAIL_USERNAME")
+    password = os.getenv("MAIL_PASSWORD")
+    if not host or not username or not password:
+        return False
+
+    message = EmailMessage()
+    message["Subject"] = "Reset your College Notes Hub password"
+    message["From"] = os.getenv("MAIL_FROM", username)
+    message["To"] = email
+    message.set_content(
+        "Use this link to reset your College Notes Hub password. "
+        f"The link expires in {app.config['RESET_TOKEN_MINUTES']} minutes.\n\n{reset_url}"
+    )
+    port = int(os.getenv("MAIL_PORT", "587"))
+    with smtplib.SMTP(host, port, timeout=10) as smtp:
+        if os.getenv("MAIL_USE_TLS", "true").lower() == "true":
+            smtp.starttls()
+        smtp.login(username, password)
+        smtp.send_message(message)
+    return True
 
 KARNATAKA_ENGINEERING_COLLEGES = [
     ("B.M.S. College of Engineering", "Bengaluru", "VTU"),
@@ -136,6 +175,10 @@ def init_db():
         conn.execute("ALTER TABLE users ADD COLUMN total_downloads INTEGER DEFAULT 0")
     if "total_views" not in user_columns:
         conn.execute("ALTER TABLE users ADD COLUMN total_views INTEGER DEFAULT 0")
+    if "reset_token_hash" not in user_columns:
+        conn.execute("ALTER TABLE users ADD COLUMN reset_token_hash TEXT")
+    if "reset_token_expires_at" not in user_columns:
+        conn.execute("ALTER TABLE users ADD COLUMN reset_token_expires_at TEXT")
 
     # Create favorites table for bookmarking notes
     conn.execute(
@@ -642,6 +685,93 @@ def login():
         return jsonify({"success": False, "message": "Invalid email or password"}), 401
 
     return jsonify({"success": True, "id": user["id"], "name": user["name"], "email": user["email"]})
+
+
+@app.route("/api/forgot-password", methods=["POST"])
+def forgot_password():
+    data = request.get_json(silent=True) or {}
+    email = (data.get("email", "") or "").strip().lower()
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        return jsonify({"success": False, "message": "Please enter a valid email address."}), 400
+
+    dev_setting = os.getenv("RESET_PASSWORD_DEV_MODE")
+    dev_mode = dev_setting.lower() == "true" if dev_setting is not None else app.debug
+    mail_configured = all(os.getenv(name) for name in ("MAIL_SERVER", "MAIL_USERNAME", "MAIL_PASSWORD"))
+    if not mail_configured and not dev_mode:
+        return jsonify({"success": False, "message": "Password reset service is temporarily unavailable."}), 503
+
+    now = datetime.utcnow().timestamp()
+    client_key = f"{request.remote_addr or 'unknown'}:{hashlib.sha256(email.encode('utf-8')).hexdigest()}"
+    if now - RESET_REQUESTS.get(client_key, 0) < RESET_RATE_LIMIT_SECONDS:
+        return jsonify({"success": True, "message": RESET_RESPONSE})
+    RESET_REQUESTS[client_key] = now
+
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+    user = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+    if user is None:
+        conn.close()
+        return jsonify({"success": True, "message": RESET_RESPONSE})
+
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hash_reset_token(raw_token)
+    expires_at = datetime.utcnow().timestamp() + app.config["RESET_TOKEN_MINUTES"] * 60
+    conn.execute(
+        "UPDATE users SET reset_token_hash = ?, reset_token_expires_at = ? WHERE id = ?",
+        (token_hash, str(expires_at), user["id"]),
+    )
+    conn.commit()
+    conn.close()
+
+    reset_url = f"{app.config['FRONTEND_URL']}/reset-password?token={raw_token}"
+    try:
+        delivered = send_reset_email(email, reset_url)
+    except (OSError, smtplib.SMTPException):
+        delivered = False
+
+    response = {"success": True, "message": RESET_RESPONSE}
+    if not delivered and dev_mode:
+        response["development_reset_url"] = reset_url
+    elif not delivered:
+        return jsonify({"success": False, "message": "Password reset service is temporarily unavailable."}), 503
+    return jsonify(response)
+
+
+@app.route("/api/reset-password", methods=["POST"])
+def reset_password():
+    data = request.get_json(silent=True) or {}
+    token = (data.get("token", "") or "").strip()
+    password = data.get("password", "") or ""
+    if not token:
+        return jsonify({"success": False, "code": "invalid", "message": "Invalid reset link"}), 400
+    if len(password) < 8:
+        return jsonify({"success": False, "code": "weak_password", "message": "Password must be at least 8 characters."}), 400
+
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn.row_factory = sqlite3.Row
+    user = conn.execute(
+        "SELECT id, reset_token_hash, reset_token_expires_at FROM users WHERE reset_token_hash = ?",
+        (hash_reset_token(token),),
+    ).fetchone()
+    if user is None:
+        conn.close()
+        return jsonify({"success": False, "code": "invalid", "message": "Invalid reset link"}), 400
+
+    try:
+        expired = float(user["reset_token_expires_at"] or 0) < datetime.utcnow().timestamp()
+    except (TypeError, ValueError):
+        expired = True
+    if expired:
+        conn.close()
+        return jsonify({"success": False, "code": "expired", "message": "Reset link expired"}), 400
+
+    conn.execute(
+        "UPDATE users SET password_hash = ?, reset_token_hash = NULL, reset_token_expires_at = NULL WHERE id = ?",
+        (generate_password_hash(password), user["id"]),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"success": True, "message": "Password reset successful"})
 
 
 @app.route("/api/profile", methods=["GET"])

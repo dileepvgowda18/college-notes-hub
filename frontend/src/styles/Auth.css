@@ -177,6 +177,16 @@ body {
   margin: 0;
 }
 
+.auth-password-input { position: relative; }
+.auth-password-input .auth-input { padding-right: 4.5rem; }
+.auth-password-toggle { position: absolute; top: 50%; right: .7rem; transform: translateY(-50%); border: 0; background: transparent; color: var(--accent); font: inherit; font-size: .82rem; font-weight: 700; cursor: pointer; }
+.auth-button--link { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+.auth-card--success { animation: auth-success-in .35s ease-out both; }
+.auth-dev-link { padding: .7rem .8rem; border: 1px solid var(--accent-border); border-radius: 10px; background: var(--accent-soft); color: var(--text-secondary); font-size: .85rem; }
+.auth-dev-link a { color: var(--accent); font-weight: 700; }
+@keyframes auth-success-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .auth-card--success { animation: none; } }
+
 @media (max-width: 640px) {
   .auth-card {
     padding: 1.5rem 1rem;
