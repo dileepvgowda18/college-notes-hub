@@ -10,6 +10,8 @@ function Favorites() {
   const [favorites, setFavorites] = useState([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState({ visible: false, message: "" });
+  const [favoritePending, setFavoritePending] = useState(new Set());
+  const [ratingPending, setRatingPending] = useState(new Set());
   const apiBaseUrl = "http://127.0.0.1:5000";
 
   
@@ -85,6 +87,8 @@ function Favorites() {
       showToast("Login to rate");
       return;
     }
+    if (ratingPending.has(noteId)) return;
+    setRatingPending((pending) => new Set(pending).add(noteId));
     try {
       const res = await fetch(`${apiBaseUrl}/api/ratings`, {
         method: "POST",
@@ -106,6 +110,12 @@ function Favorites() {
       }
     } catch (err) {
       showToast("Unable to save rating");
+    } finally {
+      setRatingPending((pending) => {
+        const next = new Set(pending);
+        next.delete(noteId);
+        return next;
+      });
     }
   };
 
@@ -119,6 +129,8 @@ function Favorites() {
       showToast("Login to manage favorites");
       return;
     }
+    if (favoritePending.has(noteId)) return;
+    setFavoritePending((pending) => new Set(pending).add(noteId));
     try {
       const res = await fetch(`http://127.0.0.1:5000/api/favorites/${noteId}?user_id=${user.id}`, { method: "DELETE" });
       const body = await res.json();
@@ -130,6 +142,12 @@ function Favorites() {
       }
     } catch (err) {
       showToast("Unable to remove favorite");
+    } finally {
+      setFavoritePending((pending) => {
+        const next = new Set(pending);
+        next.delete(noteId);
+        return next;
+      });
     }
   };
 
@@ -158,16 +176,19 @@ function Favorites() {
     <div className="notes-page">
       <section className="notes-hero">
         <div className="notes-hero__content">
-          <span className="notes-pill">Saved</span>
-          <h1>My Favorites</h1>
-          <p>Your bookmarked notes are shown here for quick access.</p>
+          <span className="notes-pill">Saved resources</span>
+          <h1>Favorite Resources</h1>
+          <p>Your saved study materials in one place.</p>
+          {!loading && <span className="notes-hero__stat">{favorites.length} saved resource{favorites.length === 1 ? "" : "s"}</span>}
         </div>
       </section>
 
-      {loading && <p className="notes-state">Loading favorites...</p>}
+      {loading && <section className="notes-grid notes-grid--skeleton" aria-label="Loading favorites">
+        {[1, 2].map((item) => <article className="note-skeleton" key={item}><span /><span /><span /><span /></article>)}
+      </section>}
 
       {!loading && favorites.length === 0 && (
-        <p className="notes-state">No favorites yet. Add some from the Notes page.</p>
+        <div className="notes-empty"><div className="notes-empty__icon" aria-hidden="true">❤️</div><h2>No Favorites Yet</h2><p>Save useful study materials here so you can find them quickly.</p><button type="button" className="note-action note-action--primary" onClick={() => window.location.assign("/notes")}>Browse Notes</button></div>
       )}
 
       <section className="notes-grid">
@@ -179,7 +200,7 @@ function Favorites() {
                 <span className="note-badge">{note.department}</span>
               </div>
 
-              <button aria-label="Remove favorite" className={`favorite-btn favorited`} onClick={() => removeFavorite(note.id)}>
+              <button type="button" aria-label="Remove favorite" title="Remove favorite" disabled={favoritePending.has(note.id)} className={`favorite-btn favorited`} onClick={() => removeFavorite(note.id)}>
                 ❤️
               </button>
             </div>
@@ -197,6 +218,7 @@ function Favorites() {
                     onMouseEnter={() => {}}
                     onMouseLeave={() => {}}
                     aria-label={`${i} star`}
+                    disabled={ratingPending.has(note.id)}
                   >
                     ★
                   </button>

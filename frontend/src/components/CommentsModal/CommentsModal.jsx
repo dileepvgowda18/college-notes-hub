@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import "./CommentsModal.css";
 import { useAuth } from "../../context/AuthContext";
 
@@ -6,22 +6,28 @@ export default function CommentsModal({ note, onClose, apiBaseUrl, onCommentChan
   const { user } = useAuth();
   const [comments, setComments] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [deleting, setDeleting] = useState(new Set());
   const [toast, setToast] = useState({ visible: false, message: "" });
 
-  useEffect(() => {
-    const load = async () => {
-      setLoading(true);
-      try {
-        const res = await fetch(`${apiBaseUrl}/api/comments/${note.id}`);
-        const data = await res.json();
-        if (res.ok && data.comments) setComments(data.comments);
-      } catch (err) {}
+  const loadComments = useCallback(async () => {
+    setLoading(true);
+    setLoadError(false);
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/comments/${note.id}`);
+      const data = await res.json();
+      if (!res.ok || !data.comments) throw new Error("Unable to load comments");
+      setComments(data.comments);
+    } catch (err) {
+      setLoadError(true);
+    } finally {
       setLoading(false);
-    };
-    load();
-  }, [note, apiBaseUrl]);
+    }
+  }, [apiBaseUrl, note.id]);
+
+  useEffect(() => { loadComments(); }, [loadComments]);
 
   const showToast = (msg) => {
     setToast({ visible: true, message: msg });
@@ -29,6 +35,7 @@ export default function CommentsModal({ note, onClose, apiBaseUrl, onCommentChan
   };
 
   const submit = async () => {
+    if (submitting) return;
     if (!user || !user.email) return showToast("Please login to comment.");
     if (!text.trim()) return showToast("Comment cannot be empty.");
     setSubmitting(true);
@@ -54,8 +61,10 @@ export default function CommentsModal({ note, onClose, apiBaseUrl, onCommentChan
   };
 
   const deleteComment = async (id, authorEmail) => {
+    if (deleting.has(id)) return;
     if (!user || !user.email) return showToast("Please login to delete.");
     if (String(authorEmail) !== String(user.email)) return showToast("Unauthorized");
+    setDeleting((pending) => new Set(pending).add(id));
     try {
       const res = await fetch(`${apiBaseUrl}/api/comments/${id}?user_email=${encodeURIComponent(user.email)}`, { method: "DELETE" });
       const body = await res.json();
@@ -68,6 +77,12 @@ export default function CommentsModal({ note, onClose, apiBaseUrl, onCommentChan
       }
     } catch (err) {
       showToast("Unable to delete comment");
+    } finally {
+      setDeleting((pending) => {
+        const next = new Set(pending);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
@@ -81,21 +96,24 @@ export default function CommentsModal({ note, onClose, apiBaseUrl, onCommentChan
 
         <div className="modal-body">
           <div className="comment-form">
+            <label className="comments-label" htmlFor="comment-text">Write a comment</label>
             <textarea
+              id="comment-text"
               value={text}
               onChange={(e) => setText(e.target.value)}
               placeholder={user ? "Write a comment..." : "Login to post a comment"}
               rows={3}
             />
             <div className="comment-actions">
-              <button className="note-action note-action--primary" onClick={submit} disabled={submitting}>{submitting ? "Posting..." : "Post Comment"}</button>
+              <button className="note-action note-action--primary" onClick={submit} disabled={submitting || !text.trim()}>{submitting ? "Posting..." : "Post Comment"}</button>
             </div>
           </div>
 
           <div className="comments-list">
-            {loading && <p>Loading comments...</p>}
-            {!loading && comments.length === 0 && <p>No comments yet.</p>}
-            {!loading && comments.map((c) => (
+            {loading && <p className="comments-status">Loading comments...</p>}
+            {!loading && loadError && <div className="comments-status comments-status--error"><span>Unable to load comments.</span><button type="button" onClick={loadComments}>Try Again</button></div>}
+            {!loading && !loadError && comments.length === 0 && <p className="comments-status">No comments yet. Start the conversation.</p>}
+            {!loading && !loadError && comments.map((c) => (
               <div className="comment-item" key={c.id}>
                 <div className="comment-meta">
                   <strong>{c.user_name || c.name || 'User'}</strong>
@@ -103,7 +121,7 @@ export default function CommentsModal({ note, onClose, apiBaseUrl, onCommentChan
                 </div>
                 <div className="comment-body">{c.comment}</div>
                 {user && String(user.email) === String(c.user_email) ? (
-                  <button className="comment-delete" onClick={() => deleteComment(c.id, c.user_email)}>Delete</button>
+                  <button className="comment-delete" disabled={deleting.has(c.id)} onClick={() => deleteComment(c.id, c.user_email)}>{deleting.has(c.id) ? "Deleting..." : "Delete"}</button>
                 ) : null}
               </div>
             ))}

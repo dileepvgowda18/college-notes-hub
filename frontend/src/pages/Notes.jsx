@@ -26,6 +26,8 @@ function Notes() {
   const [selectedNote, setSelectedNote] = useState(null);
   const [commentCounts, setCommentCounts] = useState({});
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [favoritePending, setFavoritePending] = useState(new Set());
+  const [ratingPending, setRatingPending] = useState(new Set());
 
   const fetchCommentCounts = async () => {
     try {
@@ -201,8 +203,11 @@ function Notes() {
       showToast("Login to save favorites");
       return;
     }
+    if (favoritePending.has(noteId)) return;
+    const removing = favorites.has(noteId);
+    setFavoritePending((pending) => new Set(pending).add(noteId));
 
-    if (favorites.has(noteId)) {
+    if (removing) {
       // remove
       try {
         const res = await fetch(`${apiBaseUrl}/api/favorites/${noteId}?user_id=${user.id}`, { method: "DELETE" });
@@ -239,6 +244,11 @@ function Notes() {
         showToast("Unable to add favorite");
       }
     }
+    setFavoritePending((pending) => {
+      const next = new Set(pending);
+      next.delete(noteId);
+      return next;
+    });
   };
 
   const filteredNotes = [...notes]
@@ -363,6 +373,8 @@ function Notes() {
 
               <button
                 aria-label={favorites.has(note.id) ? "Remove favorite" : "Add favorite"}
+                title={favorites.has(note.id) ? "Remove favorite" : "Add favorite"}
+                disabled={favoritePending.has(note.id)}
                 className={`favorite-btn ${favorites.has(note.id) ? "favorited" : ""}`}
                 onClick={() => toggleFavorite(note.id)}
               >
@@ -380,7 +392,9 @@ function Notes() {
                     key={i}
                     className={`star ${ (hoverRatings[note.id] ? i <= hoverRatings[note.id] : (myRatings[note.id] ? i <= myRatings[note.id] : i <= Math.round(ratingsMap[note.id]?.average || 0))) ? 'filled' : ''}`}
                     onClick={() => {
+                      if (ratingPending.has(note.id)) return;
                       if (!user || !user.id) { showToast('Login to rate'); return; }
+                      setRatingPending((pending) => new Set(pending).add(note.id));
                       (async () => {
                         try {
                           const res = await fetch(`${apiBaseUrl}/api/ratings`, {
@@ -403,12 +417,19 @@ function Notes() {
                           }
                         } catch (err) {
                           showToast('Unable to save rating');
+                        } finally {
+                          setRatingPending((pending) => {
+                            const next = new Set(pending);
+                            next.delete(note.id);
+                            return next;
+                          });
                         }
                       })();
                     }}
                     onMouseEnter={() => setHoverRatings((h) => ({ ...h, [note.id]: i }))}
                     onMouseLeave={() => setHoverRatings((h) => ({ ...h, [note.id]: 0 }))}
                     aria-label={`${i} star`}
+                    disabled={ratingPending.has(note.id)}
                   >
                     ★
                   </button>
