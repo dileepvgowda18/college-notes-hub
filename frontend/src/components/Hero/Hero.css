@@ -47,7 +47,7 @@
   font-size: clamp(2.45rem, 5.5vw, 5rem);
   line-height: 1.05;
   letter-spacing: -0.04em;
-  overflow-wrap: normal;
+  overflow-wrap: anywhere;
   animation: hero-rise 0.7s 0.12s both ease-out;
 }
 
@@ -253,3 +253,15 @@
     animation: none;
   }
 }
+
+[data-theme="dark"] .hero {
+  color: var(--text-primary);
+  background:
+    radial-gradient(circle at 82% 18%, rgba(96, 165, 250, 0.2), transparent 28%),
+    linear-gradient(135deg, #172235 0%, #1e3a5f 100%);
+}
+
+[data-theme="dark"] .hero h1 { color: var(--text-primary); }
+[data-theme="dark"] .hero p, [data-theme="dark"] .hero-resource-panel > p { color: var(--text-secondary); }
+[data-theme="dark"] .hero-badge, [data-theme="dark"] .hero-resource-panel { background: rgba(30, 41, 59, 0.88); border-color: var(--border); }
+[data-theme="dark"] .hero-resource-panel li { color: var(--text-primary); border-color: var(--border); }

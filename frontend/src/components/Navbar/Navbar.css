@@ -420,3 +420,29 @@
     display: none;
   }
 }
+
+/* Keep the shell aligned with the semantic theme tokens. */
+.navbar {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: var(--shadow);
+}
+
+.navbar-logo { color: var(--text-primary); }
+.navbar-logo:hover { color: var(--accent); }
+.app-sidebar { background: var(--surface); border-color: var(--border); }
+.app-sidebar .navbar-link { color: var(--text-secondary); }
+.app-sidebar .navbar-link:hover { color: var(--accent); background: var(--accent-soft); }
+.app-sidebar .navbar-link.active { color: var(--accent); background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.sidebar-label { color: var(--text-muted); }
+.sidebar-footer { border-color: var(--border); }
+.theme-toggle { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+.theme-toggle:hover { background: var(--surface-hover); border-color: var(--accent); }
+.navbar-profile { color: var(--text-primary); background: var(--surface); border-color: var(--border); }
+.navbar-profile:hover { color: var(--accent); border-color: var(--accent); }
+.hamburger-line { background: var(--text-primary); }
+
+@media (max-width: 900px) {
+  .app-sidebar { box-shadow: var(--shadow); }
+  .navbar { min-height: 4rem; }
+}

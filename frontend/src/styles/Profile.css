@@ -619,3 +619,27 @@
     grid-column: 1 / -1;
   }
 }
+
+/* Profile surfaces intentionally use the same tokens as the rest of the dashboard. */
+.profile-page { background: var(--bg-primary); }
+.profile-header-card, .profile-info-card, .profile-stat-card, .profile-loading, .profile-empty, .profile-modal { background: var(--surface); border-color: var(--border); box-shadow: var(--shadow); }
+.profile-header-card__label, .profile-modal__eyebrow { color: var(--accent); }
+.profile-header-card__info h1, .profile-section-header h2, .profile-stat-card__value, .profile-info-list__item dd, .profile-modal__header h2 { color: var(--text-primary); }
+.profile-header-card__email, .profile-header-card__meta, .profile-section-header p, .profile-stat-card__label, .profile-modal__field label { color: var(--text-secondary); }
+.profile-info-list__item { background: var(--surface-hover); border-color: var(--border); }
+.profile-info-list__item dt, .profile-muted { color: var(--text-muted); }
+.profile-btn--ghost, .profile-modal__close { background: var(--surface-hover); color: var(--text-primary); border-color: var(--border); }
+.profile-btn--ghost:hover, .profile-modal__close:hover { background: var(--accent-soft); color: var(--accent); }
+.profile-modal__field input, .profile-modal__field select { background: var(--input-background); color: var(--text-primary); border-color: var(--border); }
+.profile-modal__error { background: color-mix(in srgb, var(--danger) 14%, var(--surface)); color: var(--danger); }
+.profile-stat-card--uploads .profile-stat-card__icon { background: var(--accent-soft); color: var(--accent); }
+.profile-stat-card--downloads .profile-stat-card__icon { background: color-mix(in srgb, var(--success) 14%, var(--surface)); color: var(--success); }
+.profile-stat-card--views .profile-stat-card__icon { background: color-mix(in srgb, var(--info) 14%, var(--surface)); color: var(--info); }
+.profile-header-card:hover, .profile-info-card:hover, .profile-stat-card:hover { transform: translateY(-3px); box-shadow: var(--shadow); }
+
+@media (max-width: 600px) {
+  .profile-page { padding-inline: .75rem; }
+  .profile-header-card, .profile-info-card, .profile-stats-section { padding: 1.1rem; }
+  .profile-avatar { width: 76px; height: 76px; }
+  .profile-header-card__info h1 { font-size: 1.45rem; overflow-wrap: anywhere; }
+}

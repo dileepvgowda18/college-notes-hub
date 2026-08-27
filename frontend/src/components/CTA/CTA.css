@@ -13,12 +13,15 @@
 .cta h2 {
   font-size: 2.4rem;
   margin-bottom: 20px;
+  color: #ffffff;
+  line-height: 1.15;
 }
 
 .cta p {
   font-size: 1.1rem;
   line-height: 1.8;
   margin-bottom: 35px;
+  color: rgba(255, 255, 255, 0.9);
 }
 
 .cta-button {
@@ -35,4 +38,9 @@
 
 .cta-button:hover {
   transform: translateY(-3px);
+}
+
+@media (max-width: 600px) {
+  .cta { padding: 4rem 1.25rem; }
+  .cta h2 { font-size: clamp(1.8rem, 8vw, 2.4rem); }
 }

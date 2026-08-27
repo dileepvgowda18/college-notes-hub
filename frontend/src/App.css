@@ -34,6 +34,16 @@
   }
 
   .framework,
+.app-main {
+  min-width: 0;
+  min-height: calc(100vh - 4.25rem);
+  margin-left: 15.5rem;
+  overflow-x: clip;
+}
+
+@media (max-width: 900px) {
+  .app-main { margin-left: 0; }
+}
   .vite {
     position: absolute;
   }
