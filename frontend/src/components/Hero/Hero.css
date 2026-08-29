@@ -101,6 +101,43 @@
   animation: hero-rise 0.7s 0.32s both ease-out;
 }
 
+.hero-scroll-cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-top: clamp(2rem, 5vw, 4.5rem);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #35516f;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  animation: hero-rise 0.7s 0.42s both ease-out;
+}
+
+.hero-scroll-cue span:first-child {
+  display: grid;
+  width: 1.8rem;
+  height: 1.8rem;
+  place-items: center;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 1rem;
+  transition: transform 0.2s ease;
+}
+
+.hero-scroll-cue:hover span:first-child {
+  transform: translateY(3px);
+}
+
+[data-theme="dark"] .hero-scroll-cue {
+  color: #cbd5e1;
+}
+
 .btn-primary,
 .btn-secondary {
   min-height: 3rem;
@@ -266,13 +303,8 @@
   .hero-badge,
   .hero h1,
   .hero p,
-  .hero-buttons {
-    animation: none;
-  }
-}
-
-  .hero-resource-panel,
-  .hero-decoration {
+  .hero-buttons,
+  .hero-scroll-cue {
     animation: none;
   }
 }

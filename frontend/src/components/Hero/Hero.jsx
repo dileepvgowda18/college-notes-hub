@@ -21,6 +21,15 @@ function Hero() {
             Upload Notes
           </button>
         </div>
+        <button
+          className="hero-scroll-cue"
+          type="button"
+          onClick={() => document.getElementById("study-universe")?.scrollIntoView({ behavior: "smooth" })}
+          aria-label="Scroll to Study Universe"
+        >
+          <span aria-hidden="true">↓</span>
+          <span>Scroll</span>
+        </button>
       </div>
       <div className="hero-3d-container">
         <ThreeHero />

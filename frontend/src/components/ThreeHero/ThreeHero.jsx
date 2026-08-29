@@ -1,11 +1,30 @@
 import { useState, useEffect } from "react";
-import { Canvas } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { PerspectiveCamera, Preload } from "@react-three/drei";
 import { useTheme } from "../../context/ThemeContext";
 import { Book } from "./Book";
 import { Particles } from "./Particles";
 import { DecorativeElements } from "./DecorativeElements";
 import "./ThreeHero.css";
+
+function ScrollCamera() {
+  const { camera } = useThree();
+
+  useFrame(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    const scrollableHeight = document.documentElement.scrollHeight - window.innerHeight;
+    const progress = scrollableHeight > 0 ? window.scrollY / scrollableHeight : 0;
+    const targetY = progress * 0.35;
+    const targetZ = 3.5 - progress * 0.25;
+
+    camera.position.y += (targetY - camera.position.y) * 0.04;
+    camera.position.z += (targetZ - camera.position.z) * 0.04;
+    camera.lookAt(0, 0, 0);
+  });
+
+  return null;
+}
 
 export default function ThreeHero() {
   const [webGLSupported, setWebGLSupported] = useState(true);
@@ -50,6 +69,7 @@ export default function ThreeHero() {
       >
         <color attach="background" args={[bgColor]} />
         <PerspectiveCamera makeDefault position={[0, 0, 3.5]} fov={45} />
+        <ScrollCamera />
 
         {/* Lighting Setup */}
         <ambientLight intensity={0.5} />
