@@ -5,6 +5,7 @@ const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
+  const [isInitialized, setIsInitialized] = useState(false);
 
   useEffect(() => {
     try {
@@ -14,6 +15,8 @@ export function AuthProvider({ children }) {
       }
     } catch (err) {
       window.localStorage.removeItem("user");
+    } finally {
+      setIsInitialized(true);
     }
   }, []);
 
@@ -34,7 +37,7 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, logout }}>
+    <AuthContext.Provider value={{ user, login, logout, isInitialized }}>
       {children}
     </AuthContext.Provider>
   );
@@ -45,7 +48,8 @@ export function useAuth() {
 }
 
 export function RequireAuth({ children }) {
-  const { user } = useContext(AuthContext);
+  const { user, isInitialized } = useContext(AuthContext);
+  if (!isInitialized) return null;
   if (!user) return <Navigate to="/login" replace />;
   return children;
 }

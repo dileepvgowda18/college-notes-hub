@@ -178,8 +178,14 @@ function Profile() {
           semester: data.profile.semester || "",
         });
       } else {
+        console.error("Profile API error:", {
+          status: res.status,
+          data,
+          email
+        });
       }
     } catch (err) {
+      console.error("Failed to fetch profile:", err);
     } finally {
       setLoading(false);
     }
