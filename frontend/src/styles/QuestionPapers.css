@@ -1,0 +1,33 @@
+/* Question Papers-specific hierarchy layered over the shared resource system. */
+.question-papers-page .notes-hero__content h1 { max-width: 620px; }
+.question-papers-page .notes-toolbar__filters { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.question-papers-page .note-card__top { gap: .75rem; }
+.question-paper-year {
+	flex: 0 0 auto;
+	padding: .35rem .55rem;
+	border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+	border-radius: 8px;
+	background: var(--accent-soft);
+	color: var(--accent);
+	font-size: .8rem;
+	font-weight: 800;
+}
+.question-paper-subject {
+	margin: -.15rem 0 .75rem;
+	color: var(--accent);
+	font-size: .9rem;
+	font-weight: 700;
+}
+.question-papers-page .note-meta { gap: .4rem; }
+.question-papers-page .note-actions { gap: .55rem; }
+.question-papers-page .notes-empty .note-action + .note-action { margin-left: .5rem; }
+
+@media (max-width: 1100px) {
+	.question-papers-page .notes-toolbar__filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+	.question-papers-page .notes-toolbar__search { flex: none; width: 100%; }
+	.question-papers-page .notes-toolbar__filters { grid-template-columns: 1fr; }
+	.question-papers-page .notes-empty .note-action { margin: .25rem 0; width: 100%; }
+	.question-papers-page .notes-empty .note-action + .note-action { margin-left: 0; }
+}
