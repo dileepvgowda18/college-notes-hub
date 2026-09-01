@@ -10,7 +10,7 @@ function MyUploads() {
   const [error, setError] = useState("");
   const [userEmail, setUserEmail] = useState("");
 
-  const apiBaseUrl = "http://127.0.0.1:5000";
+  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL;
   const [editNote, setEditNote] = useState(null);
 
   const getPdfUrl = (filename) => `${apiBaseUrl}/uploads/${filename}`;
