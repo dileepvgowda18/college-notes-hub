@@ -127,7 +127,8 @@ def init_db():
             name TEXT NOT NULL,
             email TEXT NOT NULL UNIQUE,
             password_hash TEXT NOT NULL,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            is_verified INTEGER NOT NULL DEFAULT 1
         )
         """
     )
@@ -143,7 +144,9 @@ def init_db():
             subject TEXT NOT NULL,
             filename TEXT NOT NULL,
             upload_date TEXT NOT NULL,
-            uploader_email TEXT
+            uploader_email TEXT,
+            status TEXT NOT NULL DEFAULT 'approved',
+            deleted_at TEXT
         )
         """
     )
@@ -179,6 +182,19 @@ def init_db():
         conn.execute("ALTER TABLE users ADD COLUMN reset_token_hash TEXT")
     if "reset_token_expires_at" not in user_columns:
         conn.execute("ALTER TABLE users ADD COLUMN reset_token_expires_at TEXT")
+    if "is_verified" not in user_columns:
+        conn.execute("ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 1")
+
+    note_columns = [column[1] for column in conn.execute("PRAGMA table_info(notes)").fetchall()]
+    if "status" not in note_columns:
+        conn.execute("ALTER TABLE notes ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'")
+    if "deleted_at" not in note_columns:
+        conn.execute("ALTER TABLE notes ADD COLUMN deleted_at TEXT")
+
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_users_verified ON users(is_verified)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_notes_status_deleted ON notes(status, deleted_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_notes_subject ON notes(subject)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_notes_college ON notes(college)")
 
     # Create favorites table for bookmarking notes
     conn.execute(
@@ -284,6 +300,47 @@ def home():
     return jsonify({
         "message": "Backend connected successfully!"
     })
+
+@app.route("/api/stats", methods=["GET"])
+def get_stats():
+    conn = sqlite3.connect(app.config["DB_PATH"])
+    try:
+        students = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE is_verified = 1"
+        ).fetchone()[0]
+        notes = conn.execute(
+            """
+            SELECT COUNT(*) FROM notes
+            WHERE status = 'approved' AND deleted_at IS NULL
+            """
+        ).fetchone()[0]
+        subjects = conn.execute(
+            """
+            SELECT COUNT(DISTINCT lower(trim(subject))) FROM notes
+            WHERE status = 'approved' AND deleted_at IS NULL
+              AND trim(subject) <> ''
+            """
+        ).fetchone()[0]
+        colleges = conn.execute(
+            """
+            SELECT COUNT(DISTINCT lower(trim(college))) FROM (
+                SELECT college FROM users
+                WHERE is_verified = 1 AND college IS NOT NULL AND trim(college) <> ''
+                UNION ALL
+                SELECT college FROM notes
+                WHERE status = 'approved' AND deleted_at IS NULL
+                  AND college IS NOT NULL AND trim(college) <> ''
+            )
+            """
+        ).fetchone()[0]
+        return jsonify({
+            "students": int(students),
+            "notes": int(notes),
+            "subjects": int(subjects),
+            "colleges": int(colleges),
+        })
+    finally:
+        conn.close()
 
 @app.route("/api/colleges", methods=["GET"])
 def get_colleges():
@@ -639,6 +696,9 @@ def register():
     data = request.get_json(silent=True) or {}
     name = data.get("name", "").strip()
     email = data.get("email", "").strip().lower()
+    college = data.get("college", "").strip()
+    department = data.get("department", "").strip()
+    semester = data.get("semester", "").strip()
     password = data.get("password", "")
 
     if not name or not email or not password:
@@ -655,8 +715,11 @@ def register():
     created_at = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
 
     conn.execute(
-        "INSERT INTO users (name, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
-        (name, email, password_hash, created_at),
+        """
+        INSERT INTO users (name, email, password_hash, created_at, college, department, semester, is_verified)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+        """,
+        (name, email, password_hash, created_at, college or None, department or None, semester or None),
     )
     conn.commit()
     conn.close()

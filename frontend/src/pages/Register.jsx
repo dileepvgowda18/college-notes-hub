@@ -70,6 +70,9 @@ function Register() {
           body: JSON.stringify({
             name: formData.name.trim(),
             email: formData.email.trim(),
+            college: formData.college.trim(),
+            department: formData.department,
+            semester: formData.semester,
             password: formData.password,
           }),
         });

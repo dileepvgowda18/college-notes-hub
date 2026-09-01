@@ -30,8 +30,31 @@
 .stat-card h3 {
   font-size: 2.5rem;
   margin-bottom: 10px;
+  min-height: 3rem;
 }
 
 .stat-card p {
   font-size: 1.1rem;
+}
+
+.stat-skeleton {
+  width: 8rem;
+  height: 3rem;
+  margin: 0 auto 10px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, rgba(255,255,255,0.12) 25%, rgba(255,255,255,0.28) 50%, rgba(255,255,255,0.12) 75%);
+  background-size: 200% 100%;
+  animation: stats-shimmer 1.2s ease-in-out infinite;
+}
+
+@keyframes stats-shimmer {
+  to { background-position: -200% 0; }
+}
+
+@media (max-width: 640px) {
+  .stats { padding: 60px 6%; }
+  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .stat-card { padding: 22px 12px; }
+  .stat-card h3 { font-size: 2rem; }
+  .stat-card p { font-size: 1rem; }
 }
