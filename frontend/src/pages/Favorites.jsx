@@ -12,7 +12,7 @@ function Favorites() {
   const [toast, setToast] = useState({ visible: false, message: "" });
   const [favoritePending, setFavoritePending] = useState(new Set());
   const [ratingPending, setRatingPending] = useState(new Set());
-  const apiBaseUrl = "http://127.0.0.1:5000";
+  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL;
 
   
 
