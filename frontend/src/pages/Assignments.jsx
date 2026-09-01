@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import "../styles/Notes.css";
 import "../styles/Assignments.css";
 
-const API_BASE_URL = "http://127.0.0.1:5000";
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
 function Assignments() {
   const [assignments, setAssignments] = useState([]);
