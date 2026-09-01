@@ -17,7 +17,7 @@ function QuestionPapers() {
   const [yearFilter, setYearFilter] = useState("All");
   const [sortBy, setSortBy] = useState("Newest");
   const [colleges, setColleges] = useState([]);
-  const apiBaseUrl = "http://127.0.0.1:5000";
+  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL;
   const { user } = useAuth();
   const [editPaper, setEditPaper] = useState(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
