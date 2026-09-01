@@ -132,7 +132,7 @@ function Favorites() {
     if (favoritePending.has(noteId)) return;
     setFavoritePending((pending) => new Set(pending).add(noteId));
     try {
-      const res = await fetch(`http://127.0.0.1:5000/api/favorites/${noteId}?user_id=${user.id}`, { method: "DELETE" });
+      const res = await fetch(`${apiBaseUrl}/api/favorites/${noteId}?user_id=${user.id}`, { method: "DELETE" });
       const body = await res.json();
       if (res.ok && body.success) {
         setFavorites((prev) => prev.filter((n) => n.id !== noteId));
@@ -151,7 +151,7 @@ function Favorites() {
     }
   };
 
-  const getPdfUrl = (filename) => `http://127.0.0.1:5000/uploads/${filename}`;
+  const getPdfUrl = (filename) => `${apiBaseUrl}/uploads/${filename}`;
 
   const openPdf = (note) => {
     try {
