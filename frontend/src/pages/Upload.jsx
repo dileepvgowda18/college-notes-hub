@@ -109,7 +109,7 @@ function Upload() {
 
     try {
       const endpoint = uploadType === "notes" ? "upload-note" : uploadType === "question" ? "upload-question-paper" : "upload-assignment";
-      const response = await fetch(`http://127.0.0.1:5000/api/${endpoint}`, {
+      const response = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/${endpoint}`, {
         method: "POST",
         body: uploadData,
       });
