@@ -160,7 +160,7 @@ function Favorites() {
 
     (async () => {
       try {
-        const res = await fetch(`http://127.0.0.1:5000/api/notes/${note.id}/view`, { method: 'POST' });
+        const res = await fetch(`${apiBaseUrl}/api/notes/${note.id}/view`, { method: 'POST' });
         if (!res.ok) return;
         const body = await res.json();
         if (body && body.success) {
