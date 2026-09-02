@@ -1,33 +1,132 @@
 import os
 import re
-import sqlite3
 import hashlib
+import json
 import secrets
 import smtplib
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 from datetime import datetime
 from email.message import EmailMessage
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, redirect, request
 from flask_cors import CORS
+from dotenv import load_dotenv
+import psycopg2
+from psycopg2 import IntegrityError
+from psycopg2.extras import DictCursor
+from psycopg2.extensions import connection as PostgreSQLConnection
 from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
 CORS(app)
 
 BASE_DIR = os.path.dirname(__file__)
-UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
-PROFILE_UPLOAD_FOLDER = os.path.join(UPLOAD_FOLDER, "profile")
-DB_PATH = os.path.join(BASE_DIR, "notes.db")
-os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-os.makedirs(PROFILE_UPLOAD_FOLDER, exist_ok=True)
-app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
-app.config["PROFILE_UPLOAD_FOLDER"] = PROFILE_UPLOAD_FOLDER
-app.config["DB_PATH"] = DB_PATH
+load_dotenv(os.path.join(BASE_DIR, ".env"))
+app.config["DATABASE_URL"] = os.getenv("DATABASE_URL")
+app.config["SUPABASE_URL"] = os.getenv("SUPABASE_URL", "").rstrip("/")
+app.config["SUPABASE_SERVICE_ROLE_KEY"] = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+app.config["DOCUMENTS_BUCKET"] = os.getenv("SUPABASE_DOCUMENTS_BUCKET", "documents")
+app.config["PROFILES_BUCKET"] = os.getenv("SUPABASE_PROFILES_BUCKET", "profiles")
 app.config["FRONTEND_URL"] = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
 app.config["RESET_TOKEN_MINUTES"] = int(os.getenv("RESET_TOKEN_MINUTES", "45"))
 
 RESET_REQUESTS = {}
 RESET_RATE_LIMIT_SECONDS = int(os.getenv("RESET_RATE_LIMIT_SECONDS", "60"))
 RESET_RESPONSE = "If an account exists for this email, a password reset link has been sent."
+
+
+class StorageError(Exception):
+    pass
+
+
+def storage_object_path(filename):
+    if filename.startswith("profile/"):
+        return app.config["PROFILES_BUCKET"], filename[len("profile/"):]
+    return app.config["DOCUMENTS_BUCKET"], filename
+
+
+def storage_endpoint(bucket, filename):
+    base_url = app.config["SUPABASE_URL"]
+    service_key = app.config["SUPABASE_SERVICE_ROLE_KEY"]
+    if not base_url or not service_key:
+        raise StorageError("Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
+    return f"{base_url}/storage/v1/object/{quote(bucket, safe='')}/{quote(filename, safe='/')}"
+
+
+def storage_request(method, bucket, filename, body=None, content_type=None):
+    headers = {
+        "Authorization": f"Bearer {app.config['SUPABASE_SERVICE_ROLE_KEY']}",
+        "apikey": app.config["SUPABASE_SERVICE_ROLE_KEY"],
+    }
+    if content_type:
+        headers["Content-Type"] = content_type
+    request = Request(storage_endpoint(bucket, filename), data=body, headers=headers, method=method)
+    try:
+        with urlopen(request, timeout=30) as response:
+            return response.read()
+    except HTTPError as error:
+        if error.code == 404:
+            raise StorageError("Supabase Storage object or bucket was not found.") from error
+        raise StorageError(f"Supabase Storage request failed with status {error.code}.") from error
+    except URLError as error:
+        raise StorageError("Unable to reach Supabase Storage.") from error
+
+
+def upload_storage_file(pdf_file, filename):
+    bucket, object_path = storage_object_path(filename)
+    storage_request(
+        "POST",
+        bucket,
+        object_path,
+        body=pdf_file.read(),
+        content_type="application/pdf",
+    )
+
+
+def delete_storage_file(filename):
+    bucket, object_path = storage_object_path(filename)
+    storage_request(
+        "POST",
+        bucket,
+        "remove",
+        body=json.dumps({"prefixes": [object_path]}).encode("utf-8"),
+        content_type="application/json",
+    )
+
+
+def public_storage_url(filename):
+    bucket, object_path = storage_object_path(filename)
+    base_url = app.config["SUPABASE_URL"]
+    if not base_url:
+        raise StorageError("Supabase Storage is not configured. Set SUPABASE_URL.")
+    return f"{base_url}/storage/v1/object/public/{quote(bucket, safe='')}/{quote(object_path, safe='/')}"
+
+
+class DatabaseConnection(PostgreSQLConnection):
+    """Keep the existing connection.execute API while using psycopg2 cursors."""
+
+    def execute(self, query, params=None):
+        cursor = self.cursor()
+        cursor.execute(query, params)
+        return cursor
+
+    def executemany(self, query, params_list):
+        cursor = self.cursor()
+        cursor.executemany(query, params_list)
+        return cursor
+
+
+def get_db():
+    database_url = app.config["DATABASE_URL"]
+    if not database_url:
+        raise RuntimeError("DATABASE_URL environment variable is required")
+    return psycopg2.connect(
+        database_url,
+        connection_factory=DatabaseConnection,
+        cursor_factory=DictCursor,
+    )
 
 
 def hash_reset_token(token):
@@ -119,180 +218,13 @@ KARNATAKA_ENGINEERING_COLLEGES = [
 
 
 def init_db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            email TEXT NOT NULL UNIQUE,
-            password_hash TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            is_verified INTEGER NOT NULL DEFAULT 1
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS notes (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            description TEXT NOT NULL,
-            college TEXT NOT NULL,
-            department TEXT NOT NULL,
-            semester TEXT NOT NULL,
-            subject TEXT NOT NULL,
-            filename TEXT NOT NULL,
-            upload_date TEXT NOT NULL,
-            uploader_email TEXT,
-            status TEXT NOT NULL DEFAULT 'approved',
-            deleted_at TEXT
-        )
-        """
-    )
+    conn = get_db()
+    try:
+        conn.execute("SELECT 1 FROM users LIMIT 0")
+    finally:
+        conn.close()
 
-    cursor = conn.execute("PRAGMA table_info(notes)")
-    columns = [column[1] for column in cursor.fetchall()]
-    if "uploader_email" not in columns:
-        conn.execute("ALTER TABLE notes ADD COLUMN uploader_email TEXT")
-    if "view_count" not in columns:
-        conn.execute("ALTER TABLE notes ADD COLUMN view_count INTEGER DEFAULT 0")
-    if "download_count" not in columns:
-        conn.execute("ALTER TABLE notes ADD COLUMN download_count INTEGER NOT NULL DEFAULT 0")
 
-    conn.execute("UPDATE notes SET download_count = 0 WHERE download_count IS NULL")
-
-    cursor = conn.execute("PRAGMA table_info(users)")
-    user_columns = [c[1] for c in cursor.fetchall()]
-    if "college" not in user_columns:
-        conn.execute("ALTER TABLE users ADD COLUMN college TEXT")
-    if "department" not in user_columns:
-        conn.execute("ALTER TABLE users ADD COLUMN department TEXT")
-    if "semester" not in user_columns:
-        conn.execute("ALTER TABLE users ADD COLUMN semester TEXT")
-    if "profile_image" not in user_columns:
-        conn.execute("ALTER TABLE users ADD COLUMN profile_image TEXT")
-    if "avatar_filename" not in user_columns:
-        conn.execute("ALTER TABLE users ADD COLUMN avatar_filename TEXT")
-    if "total_downloads" not in user_columns:
-        conn.execute("ALTER TABLE users ADD COLUMN total_downloads INTEGER DEFAULT 0")
-    if "total_views" not in user_columns:
-        conn.execute("ALTER TABLE users ADD COLUMN total_views INTEGER DEFAULT 0")
-    if "reset_token_hash" not in user_columns:
-        conn.execute("ALTER TABLE users ADD COLUMN reset_token_hash TEXT")
-    if "reset_token_expires_at" not in user_columns:
-        conn.execute("ALTER TABLE users ADD COLUMN reset_token_expires_at TEXT")
-    if "is_verified" not in user_columns:
-        conn.execute("ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 1")
-
-    note_columns = [column[1] for column in conn.execute("PRAGMA table_info(notes)").fetchall()]
-    if "status" not in note_columns:
-        conn.execute("ALTER TABLE notes ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'")
-    if "deleted_at" not in note_columns:
-        conn.execute("ALTER TABLE notes ADD COLUMN deleted_at TEXT")
-
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_users_verified ON users(is_verified)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_notes_status_deleted ON notes(status, deleted_at)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_notes_subject ON notes(subject)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_notes_college ON notes(college)")
-
-    # Create favorites table for bookmarking notes
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS favorites (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            note_id INTEGER NOT NULL,
-            created_at TEXT NOT NULL,
-            UNIQUE(user_id, note_id)
-        )
-        """
-    )
-
-    # Create ratings table for storing user ratings per note
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS ratings (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            note_id INTEGER NOT NULL,
-            rating INTEGER NOT NULL,
-            created_at TEXT NOT NULL,
-            UNIQUE(user_id, note_id)
-        )
-        """
-    )
-    # Create comments table
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS comments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            note_id INTEGER NOT NULL,
-            user_email TEXT NOT NULL,
-            user_name TEXT NOT NULL,
-            comment TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS question_papers (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            description TEXT NOT NULL,
-            college TEXT NOT NULL,
-            department TEXT NOT NULL,
-            semester TEXT NOT NULL,
-            subject TEXT NOT NULL,
-            year TEXT NOT NULL,
-            filename TEXT NOT NULL,
-            upload_date TEXT NOT NULL,
-            uploader_email TEXT,
-            download_count INTEGER NOT NULL DEFAULT 0,
-            view_count INTEGER NOT NULL DEFAULT 0
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS colleges (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL UNIQUE,
-            district TEXT,
-            university TEXT,
-            state TEXT DEFAULT 'Karnataka'
-        )
-        """
-    )
-    conn.executemany(
-        """
-        INSERT OR IGNORE INTO colleges (name, district, university, state)
-        VALUES (?, ?, ?, 'Karnataka')
-        """,
-        KARNATAKA_ENGINEERING_COLLEGES,
-    )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS assignments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            description TEXT NOT NULL,
-            college TEXT NOT NULL,
-            department TEXT NOT NULL,
-            semester TEXT NOT NULL,
-            subject TEXT NOT NULL,
-            year TEXT NOT NULL,
-            filename TEXT NOT NULL,
-            upload_date TEXT NOT NULL,
-            uploader_email TEXT,
-            view_count INTEGER NOT NULL DEFAULT 0,
-            download_count INTEGER NOT NULL DEFAULT 0
-        )
-        """
-    )
-    conn.commit()
-    conn.close()
 init_db()
 
 @app.route("/")
@@ -303,7 +235,7 @@ def home():
 
 @app.route("/api/stats", methods=["GET"])
 def get_stats():
-    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn = get_db()
     try:
         students = conn.execute(
             "SELECT COUNT(*) FROM users WHERE is_verified = 1"
@@ -346,18 +278,17 @@ def get_stats():
 def get_colleges():
     search = request.args.get("search", "").strip()
     district = request.args.get("district", "").strip()
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-
+    conn = get_db()
+    
     query = "SELECT id, name, district, university, state FROM colleges WHERE state = 'Karnataka'"
     params = []
     if search:
-        query += " AND name LIKE ?"
+        query += " AND name ILIKE %s"
         params.append(f"%{search}%")
     if district:
-        query += " AND district = ?"
+        query += " AND district = %s"
         params.append(district)
-    query += " ORDER BY name COLLATE NOCASE LIMIT 50"
+    query += " ORDER BY LOWER(name) LIMIT 50"
 
     colleges = conn.execute(query, params).fetchall()
     conn.close()
@@ -366,13 +297,12 @@ def get_colleges():
 @app.route("/api/notes", methods=["GET"])
 def get_notes():
     uploader_email = request.args.get("uploader_email")
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-
+    conn = get_db()
+    
     query = "SELECT id, title, description, college, department, semester, subject, filename, upload_date, uploader_email, view_count, download_count FROM notes"
     params = []
     if uploader_email:
-        query += " WHERE uploader_email = ?"
+        query += " WHERE uploader_email = %s"
         params.append(uploader_email)
     query += " ORDER BY id DESC"
 
@@ -384,9 +314,8 @@ def get_notes():
 
 @app.route("/api/trending", methods=["GET"])
 def get_trending():
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-
+    conn = get_db()
+    
     query = """
         SELECT
             n.id,
@@ -428,13 +357,12 @@ def get_trending():
 @app.route("/api/question-papers", methods=["GET"])
 def get_question_papers():
     uploader_email = request.args.get("uploader_email")
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-
+    conn = get_db()
+    
     query = "SELECT id, title, description, college, department, semester, subject, year, filename, upload_date, uploader_email, download_count, view_count FROM question_papers"
     params = []
     if uploader_email:
-        query += " WHERE uploader_email = ?"
+        query += " WHERE uploader_email = %s"
         params.append(uploader_email)
     query += " ORDER BY id DESC"
 
@@ -447,12 +375,11 @@ def get_question_papers():
 @app.route("/api/assignments", methods=["GET"])
 def get_assignments():
     uploader_email = request.args.get("uploader_email")
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
+    conn = get_db()
     query = "SELECT id, title, description, college, department, semester, subject, year, filename, upload_date, uploader_email, view_count, download_count FROM assignments"
     params = []
     if uploader_email:
-        query += " WHERE uploader_email = ?"
+        query += " WHERE uploader_email = %s"
         params.append(uploader_email)
     query += " ORDER BY id DESC"
     assignments = conn.execute(query, params).fetchall()
@@ -482,14 +409,17 @@ def upload_assignment():
     original_name = pdf_file.filename
     name, ext = os.path.splitext(original_name)
     timestamp = datetime.utcnow().strftime("%Y%m%d%H%M%S")
-    stored_filename = f"{name}_{timestamp}{ext}" if ext else f"{name}_{timestamp}"
-    pdf_file.save(os.path.join(app.config["UPLOAD_FOLDER"], stored_filename))
+    stored_filename = f"{secure_filename(name)}_{timestamp}{ext}" if ext else f"{secure_filename(name)}_{timestamp}"
+    try:
+        upload_storage_file(pdf_file, stored_filename)
+    except StorageError as error:
+        return jsonify({"success": False, "message": str(error)}), 503
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn = get_db()
     conn.execute(
         """
         INSERT INTO assignments (title, description, college, department, semester, subject, year, filename, upload_date, uploader_email)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (title, description, college, department, semester, subject, year, stored_filename, datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), uploader_email),
     )
@@ -506,9 +436,8 @@ def update_assignment(assignment_id):
     if not all(fields) or not uploader_email:
         return jsonify({"success": False, "message": "All fields are required"}), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    assignment = conn.execute("SELECT uploader_email FROM assignments WHERE id = ?", (assignment_id,)).fetchone()
+    conn = get_db()
+    assignment = conn.execute("SELECT uploader_email FROM assignments WHERE id = %s", (assignment_id,)).fetchone()
     if assignment is None:
         conn.close()
         return jsonify({"success": False, "message": "Assignment not found"}), 404
@@ -516,7 +445,7 @@ def update_assignment(assignment_id):
         conn.close()
         return jsonify({"success": False, "message": "Unauthorized"}), 403
     conn.execute(
-        "UPDATE assignments SET title = ?, description = ?, college = ?, department = ?, semester = ?, subject = ?, year = ? WHERE id = ?",
+        "UPDATE assignments SET title = %s, description = %s, college = %s, department = %s, semester = %s, subject = %s, year = %s WHERE id = %s",
         (*fields, assignment_id),
     )
     conn.commit()
@@ -527,31 +456,32 @@ def update_assignment(assignment_id):
 @app.route("/api/assignments/<int:assignment_id>", methods=["DELETE"])
 def delete_assignment(assignment_id):
     uploader_email = request.args.get("uploader_email", "").strip()
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    assignment = conn.execute("SELECT filename, uploader_email FROM assignments WHERE id = ?", (assignment_id,)).fetchone()
+    conn = get_db()
+    assignment = conn.execute("SELECT filename, uploader_email FROM assignments WHERE id = %s", (assignment_id,)).fetchone()
     if assignment is None:
         conn.close()
         return jsonify({"success": False, "message": "Assignment not found"}), 404
     if assignment["uploader_email"] != uploader_email:
         conn.close()
         return jsonify({"success": False, "message": "Unauthorized"}), 403
-    conn.execute("DELETE FROM assignments WHERE id = ?", (assignment_id,))
+    try:
+        delete_storage_file(assignment["filename"])
+    except StorageError as error:
+        conn.close()
+        return jsonify({"success": False, "message": str(error)}), 503
+    conn.execute("DELETE FROM assignments WHERE id = %s", (assignment_id,))
     conn.commit()
     conn.close()
-    uploaded_file_path = os.path.join(app.config["UPLOAD_FOLDER"], assignment["filename"])
-    if os.path.exists(uploaded_file_path):
-        os.remove(uploaded_file_path)
     return jsonify({"success": True, "message": "Assignment deleted successfully"})
 
 
 def update_assignment_count(assignment_id, field):
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    cursor = conn.execute(f"UPDATE assignments SET {field} = {field} + 1 WHERE id = ?", (assignment_id,))
+    conn = get_db()
+    cursor = conn.execute(f"UPDATE assignments SET {field} = {field} + 1 WHERE id = %s", (assignment_id,))
     if cursor.rowcount == 0:
         conn.close()
         return None
-    count = conn.execute(f"SELECT {field} FROM assignments WHERE id = ?", (assignment_id,)).fetchone()[0]
+    count = conn.execute(f"SELECT {field} FROM assignments WHERE id = %s", (assignment_id,)).fetchone()[0]
     conn.commit()
     conn.close()
     return count
@@ -596,16 +526,18 @@ def upload_question_paper():
     original_name = pdf_file.filename
     name, ext = os.path.splitext(original_name)
     timestamp = datetime.utcnow().strftime("%Y%m%d%H%M%S")
-    stored_filename = f"{name}_{timestamp}{ext}" if ext else f"{name}_{timestamp}"
-    file_path = os.path.join(app.config["UPLOAD_FOLDER"], stored_filename)
-    pdf_file.save(file_path)
+    stored_filename = f"{secure_filename(name)}_{timestamp}{ext}" if ext else f"{secure_filename(name)}_{timestamp}"
+    try:
+        upload_storage_file(pdf_file, stored_filename)
+    except StorageError as error:
+        return jsonify({"success": False, "message": str(error)}), 503
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn = get_db()
     uploader_email = request.form.get("uploader_email", None)
     conn.execute(
         """
         INSERT INTO question_papers (title, description, college, department, semester, subject, year, filename, upload_date, uploader_email)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             title,
@@ -657,18 +589,19 @@ def upload_note():
     original_name = pdf_file.filename
     name, ext = os.path.splitext(original_name)
     timestamp = datetime.utcnow().strftime("%Y%m%d%H%M%S")
-    stored_filename = f"{name}_{timestamp}{ext}" if ext else f"{name}_{timestamp}"
+    stored_filename = f"{secure_filename(name)}_{timestamp}{ext}" if ext else f"{secure_filename(name)}_{timestamp}"
+    try:
+        upload_storage_file(pdf_file, stored_filename)
+    except StorageError as error:
+        return jsonify({"success": False, "message": str(error)}), 503
 
-    file_path = os.path.join(app.config["UPLOAD_FOLDER"], stored_filename)
-    pdf_file.save(file_path)
-
-    conn = sqlite3.connect(app.config["DB_PATH"])
+    conn = get_db()
     uploader_email = request.form.get("uploader_email", None)
 
     conn.execute(
         """
         INSERT INTO notes (title, description, college, department, semester, subject, filename, upload_date, uploader_email)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             title,
@@ -704,9 +637,8 @@ def register():
     if not name or not email or not password:
         return jsonify({"success": False, "message": "Name, email and password are required"}), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    existing = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+    conn = get_db()
+    existing = conn.execute("SELECT id FROM users WHERE email = %s", (email,)).fetchone()
     if existing:
         conn.close()
         return jsonify({"success": False, "message": "Email already registered"}), 400
@@ -717,7 +649,7 @@ def register():
     conn.execute(
         """
         INSERT INTO users (name, email, password_hash, created_at, college, department, semester, is_verified)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, 1)
         """,
         (name, email, password_hash, created_at, college or None, department or None, semester or None),
     )
@@ -736,9 +668,8 @@ def login():
     if not email or not password:
         return jsonify({"success": False, "message": "Email and password are required"}), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    user = conn.execute("SELECT id, name, email, password_hash FROM users WHERE email = ?", (email,)).fetchone()
+    conn = get_db()
+    user = conn.execute("SELECT id, name, email, password_hash FROM users WHERE email = %s", (email,)).fetchone()
     conn.close()
 
     if user is None:
@@ -769,9 +700,8 @@ def forgot_password():
         return jsonify({"success": True, "message": RESET_RESPONSE})
     RESET_REQUESTS[client_key] = now
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    user = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+    conn = get_db()
+    user = conn.execute("SELECT id FROM users WHERE email = %s", (email,)).fetchone()
     if user is None:
         conn.close()
         return jsonify({"success": True, "message": RESET_RESPONSE})
@@ -780,7 +710,7 @@ def forgot_password():
     token_hash = hash_reset_token(raw_token)
     expires_at = datetime.utcnow().timestamp() + app.config["RESET_TOKEN_MINUTES"] * 60
     conn.execute(
-        "UPDATE users SET reset_token_hash = ?, reset_token_expires_at = ? WHERE id = ?",
+        "UPDATE users SET reset_token_hash = %s, reset_token_expires_at = %s WHERE id = %s",
         (token_hash, str(expires_at), user["id"]),
     )
     conn.commit()
@@ -810,10 +740,9 @@ def reset_password():
     if len(password) < 8:
         return jsonify({"success": False, "code": "weak_password", "message": "Password must be at least 8 characters."}), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
+    conn = get_db()
     user = conn.execute(
-        "SELECT id, reset_token_hash, reset_token_expires_at FROM users WHERE reset_token_hash = ?",
+        "SELECT id, reset_token_hash, reset_token_expires_at FROM users WHERE reset_token_hash = %s",
         (hash_reset_token(token),),
     ).fetchone()
     if user is None:
@@ -829,7 +758,7 @@ def reset_password():
         return jsonify({"success": False, "code": "expired", "message": "Reset link expired"}), 400
 
     conn.execute(
-        "UPDATE users SET password_hash = ?, reset_token_hash = NULL, reset_token_expires_at = NULL WHERE id = ?",
+        "UPDATE users SET password_hash = %s, reset_token_hash = NULL, reset_token_expires_at = NULL WHERE id = %s",
         (generate_password_hash(password), user["id"]),
     )
     conn.commit()
@@ -844,41 +773,40 @@ def get_profile(email=None):
     if not email:
         return jsonify({"success": False, "message": "Email is required"}), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
+    conn = get_db()
     user = conn.execute(
-        "SELECT id, name, email, created_at, college, department, semester, profile_image, avatar_filename, total_downloads, total_views FROM users WHERE email = ?",
+        "SELECT id, name, email, created_at, college, department, semester, profile_image, avatar_filename, total_downloads, total_views FROM users WHERE email = %s",
         (email,),
     ).fetchone()
     if user is None:
         conn.close()
         return jsonify({"success": False, "message": "User not found"}), 404
 
-    total_uploaded_notes = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = ?", (email,)).fetchone()[0]
-    total_uploaded_question_papers = conn.execute("SELECT COUNT(*) as cnt FROM question_papers WHERE uploader_email = ?", (email,)).fetchone()[0]
-    total_uploaded_assignments = conn.execute("SELECT COUNT(*) as cnt FROM assignments WHERE uploader_email = ?", (email,)).fetchone()[0]
+    total_uploaded_notes = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = %s", (email,)).fetchone()[0]
+    total_uploaded_question_papers = conn.execute("SELECT COUNT(*) as cnt FROM question_papers WHERE uploader_email = %s", (email,)).fetchone()[0]
+    total_uploaded_assignments = conn.execute("SELECT COUNT(*) as cnt FROM assignments WHERE uploader_email = %s", (email,)).fetchone()[0]
     note_downloads = conn.execute(
-        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM notes WHERE uploader_email = ?",
+        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM notes WHERE uploader_email = %s",
         (email,),
     ).fetchone()[0]
     question_paper_downloads = conn.execute(
-        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM question_papers WHERE uploader_email = ?",
+        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM question_papers WHERE uploader_email = %s",
         (email,),
     ).fetchone()[0]
     assignment_downloads = conn.execute(
-        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM assignments WHERE uploader_email = ?",
+        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM assignments WHERE uploader_email = %s",
         (email,),
     ).fetchone()[0]
     note_views = conn.execute(
-        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM notes WHERE uploader_email = ?",
+        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM notes WHERE uploader_email = %s",
         (email,),
     ).fetchone()[0]
     question_paper_views = conn.execute(
-        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM question_papers WHERE uploader_email = ?",
+        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM question_papers WHERE uploader_email = %s",
         (email,),
     ).fetchone()[0]
     assignment_views = conn.execute(
-        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM assignments WHERE uploader_email = ?",
+        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM assignments WHERE uploader_email = %s",
         (email,),
     ).fetchone()[0]
     conn.close()
@@ -923,48 +851,47 @@ def update_profile(email=None):
             "message": "College, department and semester are required"
         }), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    user = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+    conn = get_db()
+    user = conn.execute("SELECT id FROM users WHERE email = %s", (email,)).fetchone()
     if user is None:
         conn.close()
         return jsonify({"success": False, "message": "User not found"}), 404
 
     conn.execute(
-        "UPDATE users SET college = ?, department = ?, semester = ? WHERE email = ?",
+        "UPDATE users SET college = %s, department = %s, semester = %s WHERE email = %s",
         (college, department, semester, email),
     )
     conn.commit()
 
     updated = conn.execute(
-        "SELECT name, email, created_at, college, department, semester, profile_image, avatar_filename, total_downloads, total_views FROM users WHERE email = ?",
+        "SELECT name, email, created_at, college, department, semester, profile_image, avatar_filename, total_downloads, total_views FROM users WHERE email = %s",
         (email,),
     ).fetchone()
-    total_uploaded_notes = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = ?", (email,)).fetchone()[0]
-    total_uploaded_question_papers = conn.execute("SELECT COUNT(*) as cnt FROM question_papers WHERE uploader_email = ?", (email,)).fetchone()[0]
-    total_uploaded_assignments = conn.execute("SELECT COUNT(*) as cnt FROM assignments WHERE uploader_email = ?", (email,)).fetchone()[0]
+    total_uploaded_notes = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = %s", (email,)).fetchone()[0]
+    total_uploaded_question_papers = conn.execute("SELECT COUNT(*) as cnt FROM question_papers WHERE uploader_email = %s", (email,)).fetchone()[0]
+    total_uploaded_assignments = conn.execute("SELECT COUNT(*) as cnt FROM assignments WHERE uploader_email = %s", (email,)).fetchone()[0]
     note_downloads = conn.execute(
-        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM notes WHERE uploader_email = ?",
+        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM notes WHERE uploader_email = %s",
         (email,),
     ).fetchone()[0]
     question_paper_downloads = conn.execute(
-        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM question_papers WHERE uploader_email = ?",
+        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM question_papers WHERE uploader_email = %s",
         (email,),
     ).fetchone()[0]
     assignment_downloads = conn.execute(
-        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM assignments WHERE uploader_email = ?",
+        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM assignments WHERE uploader_email = %s",
         (email,),
     ).fetchone()[0]
     note_views = conn.execute(
-        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM notes WHERE uploader_email = ?",
+        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM notes WHERE uploader_email = %s",
         (email,),
     ).fetchone()[0]
     question_paper_views = conn.execute(
-        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM question_papers WHERE uploader_email = ?",
+        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM question_papers WHERE uploader_email = %s",
         (email,),
     ).fetchone()[0]
     assignment_views = conn.execute(
-        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM assignments WHERE uploader_email = ?",
+        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM assignments WHERE uploader_email = %s",
         (email,),
     ).fetchone()[0]
     conn.close()
@@ -1008,9 +935,8 @@ def update_note(note_id):
             "message": "All fields are required"
         }), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    note = conn.execute("SELECT uploader_email FROM notes WHERE id = ?", (note_id,)).fetchone()
+    conn = get_db()
+    note = conn.execute("SELECT uploader_email FROM notes WHERE id = %s", (note_id,)).fetchone()
     if note is None:
         conn.close()
         return jsonify({"success": False, "message": "Note not found"}), 404
@@ -1022,8 +948,8 @@ def update_note(note_id):
     conn.execute(
         """
         UPDATE notes
-        SET title = ?, description = ?, college = ?, department = ?, semester = ?, subject = ?
-        WHERE id = ?
+        SET title = %s, description = %s, college = %s, department = %s, semester = %s, subject = %s
+        WHERE id = %s
         """,
         (title, description, college, department, semester, subject, note_id),
     )
@@ -1037,9 +963,8 @@ def update_note(note_id):
 def delete_note(note_id):
     uploader_email = request.args.get("uploader_email")
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    note = conn.execute("SELECT filename, uploader_email FROM notes WHERE id = ?", (note_id,)).fetchone()
+    conn = get_db()
+    note = conn.execute("SELECT filename, uploader_email FROM notes WHERE id = %s", (note_id,)).fetchone()
     if note is None:
         conn.close()
         return jsonify({"success": False, "message": "Note not found"}), 404
@@ -1048,20 +973,24 @@ def delete_note(note_id):
         conn.close()
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
-    conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+    try:
+        delete_storage_file(note["filename"])
+    except StorageError as error:
+        conn.close()
+        return jsonify({"success": False, "message": str(error)}), 503
+    conn.execute("DELETE FROM notes WHERE id = %s", (note_id,))
     conn.commit()
     conn.close()
-
-    uploaded_file_path = os.path.join(app.config["UPLOAD_FOLDER"], note["filename"])
-    if os.path.exists(uploaded_file_path):
-        os.remove(uploaded_file_path)
 
     return jsonify({"success": True, "message": "Note deleted successfully"})
 
 
 @app.route("/uploads/<path:filename>", methods=["GET"])
 def serve_uploaded_file(filename):
-    return send_from_directory(app.config["UPLOAD_FOLDER"], filename)
+    try:
+        return redirect(public_storage_url(filename), code=302)
+    except StorageError as error:
+        return jsonify({"success": False, "message": str(error)}), 503
 
 
 # Favorites (bookmarks) APIs
@@ -1074,28 +1003,27 @@ def add_favorite():
     if not user_id or not note_id:
         return jsonify({"success": False, "message": "user_id and note_id are required"}), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-
+    conn = get_db()
+    
     # Verify user exists
-    user = conn.execute("SELECT id FROM users WHERE id = ?", (user_id,)).fetchone()
+    user = conn.execute("SELECT id FROM users WHERE id = %s", (user_id,)).fetchone()
     if user is None:
         conn.close()
         return jsonify({"success": False, "message": "User not found"}), 404
 
     # Verify note exists
-    note = conn.execute("SELECT id FROM notes WHERE id = ?", (note_id,)).fetchone()
+    note = conn.execute("SELECT id FROM notes WHERE id = %s", (note_id,)).fetchone()
     if note is None:
         conn.close()
         return jsonify({"success": False, "message": "Note not found"}), 404
 
     try:
         conn.execute(
-            "INSERT INTO favorites (user_id, note_id, created_at) VALUES (?, ?, ?)",
+            "INSERT INTO favorites (user_id, note_id, created_at) VALUES (%s, %s, %s)",
             (user_id, note_id, datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")),
         )
         conn.commit()
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         # Duplicate favorite
         conn.close()
         return jsonify({"success": False, "message": "Already favorited"}), 400
@@ -1110,16 +1038,15 @@ def get_favorites():
     if not user_id:
         return jsonify({"success": False, "message": "user_id query parameter is required"}), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-
+    conn = get_db()
+    
     rows = conn.execute(
         """
         SELECT n.id, n.title, n.description, n.college, n.department, n.semester, n.subject,
                n.filename, n.upload_date, n.uploader_email, n.view_count, f.created_at as favorited_at
         FROM notes n
         JOIN favorites f ON f.note_id = n.id
-        WHERE f.user_id = ?
+        WHERE f.user_id = %s
         ORDER BY f.created_at DESC
         """,
         (user_id,)
@@ -1136,10 +1063,9 @@ def remove_favorite(note_id):
     if not user_id:
         return jsonify({"success": False, "message": "user_id is required"}), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-
-    deleted = conn.execute("DELETE FROM favorites WHERE user_id = ? AND note_id = ?", (user_id, note_id)).rowcount
+    conn = get_db()
+    
+    deleted = conn.execute("DELETE FROM favorites WHERE user_id = %s AND note_id = %s", (user_id, note_id)).rowcount
     conn.commit()
     conn.close()
 
@@ -1168,28 +1094,27 @@ def submit_rating():
     if rating < 1 or rating > 5:
         return jsonify({"success": False, "message": "Rating must be between 1 and 5"}), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-
+    conn = get_db()
+    
     # verify user and note exist
-    user = conn.execute("SELECT id FROM users WHERE id = ?", (user_id,)).fetchone()
+    user = conn.execute("SELECT id FROM users WHERE id = %s", (user_id,)).fetchone()
     if user is None:
         conn.close()
         return jsonify({"success": False, "message": "User not found"}), 404
 
-    note = conn.execute("SELECT id FROM notes WHERE id = ?", (note_id,)).fetchone()
+    note = conn.execute("SELECT id FROM notes WHERE id = %s", (note_id,)).fetchone()
     if note is None:
         conn.close()
         return jsonify({"success": False, "message": "Note not found"}), 404
 
-    existing = conn.execute("SELECT id FROM ratings WHERE user_id = ? AND note_id = ?", (user_id, note_id)).fetchone()
+    existing = conn.execute("SELECT id FROM ratings WHERE user_id = %s AND note_id = %s", (user_id, note_id)).fetchone()
 
     now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
     if existing:
-        conn.execute("UPDATE ratings SET rating = ?, created_at = ? WHERE id = ?", (rating, now, existing[0]))
+        conn.execute("UPDATE ratings SET rating = %s, created_at = %s WHERE id = %s", (rating, now, existing[0]))
         action = "updated"
     else:
-        conn.execute("INSERT INTO ratings (user_id, note_id, rating, created_at) VALUES (?, ?, ?, ?)", (user_id, note_id, rating, now))
+        conn.execute("INSERT INTO ratings (user_id, note_id, rating, created_at) VALUES (%s, %s, %s, %s)", (user_id, note_id, rating, now))
         action = "created"
 
     conn.commit()
@@ -1201,10 +1126,9 @@ def submit_rating():
 
 @app.route("/api/ratings/<int:note_id>", methods=["GET"])
 def get_ratings_for_note(note_id):
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-
-    row = conn.execute("SELECT AVG(rating) as avg_rating, COUNT(*) as count FROM ratings WHERE note_id = ?", (note_id,)).fetchone()
+    conn = get_db()
+    
+    row = conn.execute("SELECT AVG(rating) as avg_rating, COUNT(*) as count FROM ratings WHERE note_id = %s", (note_id,)).fetchone()
     conn.close()
 
     avg = row[0] or 0
@@ -1224,9 +1148,8 @@ def get_my_ratings():
     if not user_id:
         return jsonify({"success": False, "message": "user_id is required"}), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    rows = conn.execute("SELECT note_id, rating, created_at FROM ratings WHERE user_id = ?", (user_id,)).fetchall()
+    conn = get_db()
+    rows = conn.execute("SELECT note_id, rating, created_at FROM ratings WHERE user_id = %s", (user_id,)).fetchall()
     conn.close()
 
     ratings = [dict(r) for r in rows]
@@ -1245,19 +1168,19 @@ def post_comment():
     if not note_id or not user_email or not user_name or comment == "":
         return jsonify({"success": False, "message": "note_id, user_email, user_name and non-empty comment are required"}), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    cur = conn.execute("SELECT id FROM notes WHERE id = ?", (note_id,)).fetchone()
+    conn = get_db()
+    cur = conn.execute("SELECT id FROM notes WHERE id = %s", (note_id,)).fetchone()
     if cur is None:
         conn.close()
         return jsonify({"success": False, "message": "Note not found"}), 404
 
     now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
     res = conn.execute(
-        "INSERT INTO comments (note_id, user_email, user_name, comment, created_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO comments (note_id, user_email, user_name, comment, created_at) VALUES (%s, %s, %s, %s, %s) RETURNING id",
         (note_id, user_email, user_name, comment, now),
     )
+    comment_id = res.fetchone()[0]
     conn.commit()
-    comment_id = res.lastrowid
     conn.close()
 
     return jsonify({"success": True, "comment": {"id": comment_id, "note_id": note_id, "user_email": user_email, "user_name": user_name, "comment": comment, "created_at": now}}), 201
@@ -1265,10 +1188,9 @@ def post_comment():
 
 @app.route("/api/comments/<int:note_id>", methods=["GET"])
 def get_comments(note_id):
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
+    conn = get_db()
     rows = conn.execute(
-        "SELECT id, note_id, user_email, user_name, comment, created_at FROM comments WHERE note_id = ? ORDER BY created_at DESC",
+        "SELECT id, note_id, user_email, user_name, comment, created_at FROM comments WHERE note_id = %s ORDER BY created_at DESC",
         (note_id,),
     ).fetchall()
     conn.close()
@@ -1283,9 +1205,8 @@ def delete_comment(comment_id):
     if not user_email:
         return jsonify({"success": False, "message": "user_email is required"}), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    row = conn.execute("SELECT id, user_email FROM comments WHERE id = ?", (comment_id,)).fetchone()
+    conn = get_db()
+    row = conn.execute("SELECT id, user_email FROM comments WHERE id = %s", (comment_id,)).fetchone()
     if row is None:
         conn.close()
         return jsonify({"success": False, "message": "Comment not found"}), 404
@@ -1294,7 +1215,7 @@ def delete_comment(comment_id):
         conn.close()
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
-    conn.execute("DELETE FROM comments WHERE id = ?", (comment_id,))
+    conn.execute("DELETE FROM comments WHERE id = %s", (comment_id,))
     conn.commit()
     conn.close()
     return jsonify({"success": True, "message": "Comment deleted"})
@@ -1315,9 +1236,8 @@ def update_question_paper(paper_id):
     if not all([title, description, college, department, semester, subject, year]):
         return jsonify({"success": False, "message": "All fields are required"}), 400
 
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    paper = conn.execute("SELECT uploader_email FROM question_papers WHERE id = ?", (paper_id,)).fetchone()
+    conn = get_db()
+    paper = conn.execute("SELECT uploader_email FROM question_papers WHERE id = %s", (paper_id,)).fetchone()
     if paper is None:
         conn.close()
         return jsonify({"success": False, "message": "Question paper not found"}), 404
@@ -1329,8 +1249,8 @@ def update_question_paper(paper_id):
     conn.execute(
         """
         UPDATE question_papers
-        SET title = ?, description = ?, college = ?, department = ?, semester = ?, subject = ?, year = ?
-        WHERE id = ?
+        SET title = %s, description = %s, college = %s, department = %s, semester = %s, subject = %s, year = %s
+        WHERE id = %s
         """,
         (title, description, college, department, semester, subject, year, paper_id),
     )
@@ -1342,9 +1262,8 @@ def update_question_paper(paper_id):
 @app.route("/api/question-papers/<int:paper_id>", methods=["DELETE"])
 def delete_question_paper(paper_id):
     uploader_email = request.args.get("uploader_email")
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    paper = conn.execute("SELECT filename, uploader_email FROM question_papers WHERE id = ?", (paper_id,)).fetchone()
+    conn = get_db()
+    paper = conn.execute("SELECT filename, uploader_email FROM question_papers WHERE id = %s", (paper_id,)).fetchone()
     if paper is None:
         conn.close()
         return jsonify({"success": False, "message": "Question paper not found"}), 404
@@ -1353,31 +1272,31 @@ def delete_question_paper(paper_id):
         conn.close()
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
-    conn.execute("DELETE FROM question_papers WHERE id = ?", (paper_id,))
+    try:
+        delete_storage_file(paper["filename"])
+    except StorageError as error:
+        conn.close()
+        return jsonify({"success": False, "message": str(error)}), 503
+    conn.execute("DELETE FROM question_papers WHERE id = %s", (paper_id,))
     conn.commit()
     conn.close()
-
-    uploaded_file_path = os.path.join(app.config["UPLOAD_FOLDER"], paper["filename"])
-    if os.path.exists(uploaded_file_path):
-        os.remove(uploaded_file_path)
 
     return jsonify({"success": True, "message": "Question paper deleted successfully"})
 
 
 @app.route("/api/question-papers/<int:paper_id>/view", methods=["POST"])
 def increment_question_paper_view(paper_id):
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    paper = conn.execute("SELECT id, view_count, uploader_email FROM question_papers WHERE id = ?", (paper_id,)).fetchone()
+    conn = get_db()
+    paper = conn.execute("SELECT id, view_count, uploader_email FROM question_papers WHERE id = %s", (paper_id,)).fetchone()
     if paper is None:
         conn.close()
         return jsonify({"success": False, "message": "Question paper not found"}), 404
 
     new_count = (paper["view_count"] or 0) + 1
-    conn.execute("UPDATE question_papers SET view_count = ? WHERE id = ?", (new_count, paper_id))
+    conn.execute("UPDATE question_papers SET view_count = %s WHERE id = %s", (new_count, paper_id))
     if paper["uploader_email"]:
         conn.execute(
-            "UPDATE users SET total_views = COALESCE(total_views, 0) + 1 WHERE email = ?",
+            "UPDATE users SET total_views = COALESCE(total_views, 0) + 1 WHERE email = %s",
             (paper["uploader_email"],),
         )
     conn.commit()
@@ -1387,18 +1306,17 @@ def increment_question_paper_view(paper_id):
 
 @app.route("/api/question-papers/<int:paper_id>/download", methods=["POST"])
 def increment_question_paper_download(paper_id):
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    paper = conn.execute("SELECT id, download_count, uploader_email FROM question_papers WHERE id = ?", (paper_id,)).fetchone()
+    conn = get_db()
+    paper = conn.execute("SELECT id, download_count, uploader_email FROM question_papers WHERE id = %s", (paper_id,)).fetchone()
     if paper is None:
         conn.close()
         return jsonify({"success": False, "message": "Question paper not found"}), 404
 
     new_count = (paper["download_count"] or 0) + 1
-    conn.execute("UPDATE question_papers SET download_count = ? WHERE id = ?", (new_count, paper_id))
+    conn.execute("UPDATE question_papers SET download_count = %s WHERE id = %s", (new_count, paper_id))
     if paper["uploader_email"]:
         conn.execute(
-            "UPDATE users SET total_downloads = COALESCE(total_downloads, 0) + 1 WHERE email = ?",
+            "UPDATE users SET total_downloads = COALESCE(total_downloads, 0) + 1 WHERE email = %s",
             (paper["uploader_email"],),
         )
     conn.commit()
@@ -1408,19 +1326,18 @@ def increment_question_paper_download(paper_id):
 
 @app.route("/api/notes/<int:note_id>/view", methods=["POST"])
 def increment_view(note_id):
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    row = conn.execute("SELECT id, view_count, uploader_email FROM notes WHERE id = ?", (note_id,)).fetchone()
+    conn = get_db()
+    row = conn.execute("SELECT id, view_count, uploader_email FROM notes WHERE id = %s", (note_id,)).fetchone()
     if row is None:
         conn.close()
         return jsonify({"success": False, "message": "Note not found"}), 404
 
     try:
         new_count = (row[1] or 0) + 1
-        conn.execute("UPDATE notes SET view_count = ? WHERE id = ?", (new_count, note_id))
+        conn.execute("UPDATE notes SET view_count = %s WHERE id = %s", (new_count, note_id))
         if row["uploader_email"]:
             conn.execute(
-                "UPDATE users SET total_views = COALESCE(total_views, 0) + 1 WHERE email = ?",
+                "UPDATE users SET total_views = COALESCE(total_views, 0) + 1 WHERE email = %s",
                 (row["uploader_email"],),
             )
         conn.commit()
@@ -1434,9 +1351,8 @@ def increment_view(note_id):
 
 @app.route("/api/notes/<int:note_id>/download", methods=["POST"])
 def increment_download(note_id):
-    conn = sqlite3.connect(app.config["DB_PATH"])
-    conn.row_factory = sqlite3.Row
-    note = conn.execute("SELECT id, download_count, uploader_email FROM notes WHERE id = ?", (note_id,)).fetchone()
+    conn = get_db()
+    note = conn.execute("SELECT id, download_count, uploader_email FROM notes WHERE id = %s", (note_id,)).fetchone()
 
     if note is None:
         conn.close()
@@ -1444,10 +1360,10 @@ def increment_download(note_id):
 
     try:
         new_count = (note["download_count"] or 0) + 1
-        conn.execute("UPDATE notes SET download_count = ? WHERE id = ?", (new_count, note_id))
+        conn.execute("UPDATE notes SET download_count = %s WHERE id = %s", (new_count, note_id))
         if note["uploader_email"]:
             conn.execute(
-                "UPDATE users SET total_downloads = COALESCE(total_downloads, 0) + 1 WHERE email = ?",
+                "UPDATE users SET total_downloads = COALESCE(total_downloads, 0) + 1 WHERE email = %s",
                 (note["uploader_email"],),
             )
         conn.commit()
@@ -1461,3 +1377,4 @@ def increment_download(note_id):
 
 if __name__ == "__main__":
     app.run(debug=True)
+
