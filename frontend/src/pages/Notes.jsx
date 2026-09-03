@@ -14,7 +14,7 @@ function Notes() {
   const [semester, setSemester] = useState("All");
   const [subject, setSubject] = useState("All");
   const [sortBy, setSortBy] = useState("Newest");
-  const apiBaseUrl = "http://127.0.0.1:5000";
+  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL;
   const [editNote, setEditNote] = useState(null);
   const { user } = useAuth();
   const [favorites, setFavorites] = useState(new Set());
@@ -128,7 +128,7 @@ function Notes() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("http://127.0.0.1:5000/api/notes");
+      const response = await fetch(`${apiBaseUrl}/api/notes`);
       if (!response.ok) throw new Error("Failed to load notes");
       const data = await response.json();
       setNotes(data || []);

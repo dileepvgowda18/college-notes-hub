@@ -12,7 +12,7 @@ function Favorites() {
   const [toast, setToast] = useState({ visible: false, message: "" });
   const [favoritePending, setFavoritePending] = useState(new Set());
   const [ratingPending, setRatingPending] = useState(new Set());
-  const apiBaseUrl = "http://127.0.0.1:5000";
+  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL;
 
   
 
@@ -132,7 +132,7 @@ function Favorites() {
     if (favoritePending.has(noteId)) return;
     setFavoritePending((pending) => new Set(pending).add(noteId));
     try {
-      const res = await fetch(`http://127.0.0.1:5000/api/favorites/${noteId}?user_id=${user.id}`, { method: "DELETE" });
+      const res = await fetch(`${apiBaseUrl}/api/favorites/${noteId}?user_id=${user.id}`, { method: "DELETE" });
       const body = await res.json();
       if (res.ok && body.success) {
         setFavorites((prev) => prev.filter((n) => n.id !== noteId));
@@ -151,7 +151,7 @@ function Favorites() {
     }
   };
 
-  const getPdfUrl = (filename) => `http://127.0.0.1:5000/uploads/${filename}`;
+  const getPdfUrl = (filename) => `${apiBaseUrl}/uploads/${filename}`;
 
   const openPdf = (note) => {
     try {
@@ -160,7 +160,7 @@ function Favorites() {
 
     (async () => {
       try {
-        const res = await fetch(`http://127.0.0.1:5000/api/notes/${note.id}/view`, { method: 'POST' });
+        const res = await fetch(`${apiBaseUrl}/api/notes/${note.id}/view`, { method: 'POST' });
         if (!res.ok) return;
         const body = await res.json();
         if (body && body.success) {

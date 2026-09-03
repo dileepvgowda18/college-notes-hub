@@ -15,7 +15,7 @@ function Stats() {
   useEffect(() => {
     const controller = new AbortController();
 
-    fetch(`${import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:5000"}/api/stats`, {
+    fetch(`${import.meta.env.VITE_API_BASE_URL}/api/stats`, {
       signal: controller.signal,
     })
       .then((response) => {
