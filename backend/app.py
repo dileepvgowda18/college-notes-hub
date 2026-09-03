@@ -233,6 +233,15 @@ def home():
         "message": "Backend connected successfully!"
     })
 
+@app.route("/api/storage-config", methods=["GET"])
+def get_storage_config():
+    return jsonify({
+        "supabase_url_configured": bool(app.config["SUPABASE_URL"]),
+        "service_role_key_configured": bool(app.config["SUPABASE_SERVICE_ROLE_KEY"]),
+        "documents_bucket": app.config["DOCUMENTS_BUCKET"],
+        "profiles_bucket": app.config["PROFILES_BUCKET"],
+    })
+
 @app.route("/api/stats", methods=["GET"])
 def get_stats():
     conn = get_db()
