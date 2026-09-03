@@ -70,6 +70,7 @@ function Notes() {
   };
 
   const getPdfUrl = (filename) => `${apiBaseUrl}/uploads/${filename}`;
+  const getPdfDownloadUrl = (filename) => `${apiBaseUrl}/uploads/${filename.split("/").map(encodeURIComponent).join("/")}/download`;
   const openPdf = (note) => {
     // Open the PDF immediately (to avoid popup blockers), then increment view count
     try {
@@ -117,8 +118,7 @@ function Notes() {
     }
 
     const anchor = document.createElement("a");
-    anchor.href = getPdfUrl(note.filename);
-    anchor.download = note.filename;
+  anchor.href = getPdfDownloadUrl(note.filename);
     document.body.appendChild(anchor);
     anchor.click();
     document.body.removeChild(anchor);

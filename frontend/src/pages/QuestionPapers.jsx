@@ -60,6 +60,7 @@ function QuestionPapers() {
   };
 
   const getPdfUrl = (filename) => `${apiBaseUrl}/uploads/${filename}`;
+  const getPdfDownloadUrl = (filename) => `${apiBaseUrl}/uploads/${filename.split("/").map(encodeURIComponent).join("/")}/download`;
 
   const openPdf = (paper) => {
     try {
@@ -91,8 +92,7 @@ function QuestionPapers() {
     }
 
     const anchor = document.createElement("a");
-    anchor.href = getPdfUrl(paper.filename);
-    anchor.download = paper.filename;
+  anchor.href = getPdfDownloadUrl(paper.filename);
     document.body.appendChild(anchor);
     anchor.click();
     document.body.removeChild(anchor);

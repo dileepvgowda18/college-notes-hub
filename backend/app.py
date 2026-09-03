@@ -4,12 +4,13 @@ import hashlib
 import json
 import secrets
 import smtplib
+from io import BytesIO
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from datetime import datetime
 from email.message import EmailMessage
-from flask import Flask, jsonify, redirect, request
+from flask import Flask, jsonify, redirect, request, send_file
 from flask_cors import CORS
 from dotenv import load_dotenv
 import psycopg2
@@ -48,7 +49,7 @@ def storage_object_path(filename):
 
 
 def storage_endpoint(bucket, filename):
-    base_url = app.config["SUPABASE_URL"]
+    base_url = app.config["SUPABASE_URL"].removesuffix("/rest/v1")
     service_key = app.config["SUPABASE_SERVICE_ROLE_KEY"]
     if not base_url or not service_key:
         raise StorageError("Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
@@ -994,10 +995,46 @@ def delete_note(note_id):
     return jsonify({"success": True, "message": "Note deleted successfully"})
 
 
+@app.route("/uploads/<path:filename>/download", methods=["GET"])
+def download_uploaded_file(filename):
+    try:
+        bucket, object_path = storage_object_path(filename)
+        file_bytes = storage_request("GET", bucket, object_path)
+        return send_file(
+            BytesIO(file_bytes),
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name=os.path.basename(object_path),
+        )
+    except StorageError as error:
+        return jsonify({"success": False, "message": str(error)}), 503
+
+
 @app.route("/uploads/<path:filename>", methods=["GET"])
 def serve_uploaded_file(filename):
     try:
-        return redirect(public_storage_url(filename), code=302)
+        bucket, object_path = storage_object_path(filename)
+        file_bytes = storage_request("GET", bucket, object_path)
+
+        content_type = "application/octet-stream"
+        if object_path.lower().endswith(".pdf"):
+            content_type = "application/pdf"
+        elif bucket == app.config["PROFILES_BUCKET"]:
+            extension = object_path.lower().rsplit(".", 1)[-1] if "." in object_path else ""
+            image_types = {
+                "gif": "image/gif",
+                "jpeg": "image/jpeg",
+                "jpg": "image/jpeg",
+                "png": "image/png",
+                "webp": "image/webp",
+            }
+            content_type = image_types.get(extension, content_type)
+
+        return send_file(
+            BytesIO(file_bytes),
+            mimetype=content_type,
+            download_name=object_path.rsplit("/", 1)[-1],
+        )
     except StorageError as error:
         return jsonify({"success": False, "message": str(error)}), 503
 
