@@ -61,18 +61,39 @@ def storage_request(method, bucket, filename, body=None, content_type=None):
         "Authorization": f"Bearer {app.config['SUPABASE_SERVICE_ROLE_KEY']}",
         "apikey": app.config["SUPABASE_SERVICE_ROLE_KEY"],
     }
+
     if content_type:
         headers["Content-Type"] = content_type
-    request = Request(storage_endpoint(bucket, filename), data=body, headers=headers, method=method)
+
+    request = Request(
+        storage_endpoint(bucket, filename),
+        data=body,
+        headers=headers,
+        method=method,
+    )
+
     try:
         with urlopen(request, timeout=30) as response:
             return response.read()
+
     except HTTPError as error:
+        error_body = error.read().decode("utf-8", errors="replace")
+
         if error.code == 404:
-            raise StorageError("Supabase Storage object or bucket was not found.") from error
-        raise StorageError(f"Supabase Storage request failed with status {error.code}.") from error
+            raise StorageError(
+                f"Supabase Storage object or bucket was not found. "
+                f"Details: {error_body}"
+            ) from error
+
+        raise StorageError(
+            f"Supabase Storage request failed with status {error.code}. "
+            f"Details: {error_body}"
+        ) from error
+
     except URLError as error:
-        raise StorageError("Unable to reach Supabase Storage.") from error
+        raise StorageError(
+            f"Unable to reach Supabase Storage: {error}"
+        ) from error
 
 
 def upload_storage_file(pdf_file, filename):
