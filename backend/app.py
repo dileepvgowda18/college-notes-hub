@@ -55,8 +55,7 @@ def storage_endpoint(bucket, filename):
         raise StorageError("Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
     return f"{base_url}/storage/v1/object/{quote(bucket, safe='')}/{quote(filename, safe='/')}"
 
-
-def storage_request(method, bucket, filename, body=None, content_type=None):
+def storage_request(method, bucket, filename=None, body=None, content_type=None):
     headers = {
         "Authorization": f"Bearer {app.config['SUPABASE_SERVICE_ROLE_KEY']}",
         "apikey": app.config["SUPABASE_SERVICE_ROLE_KEY"],
@@ -65,8 +64,14 @@ def storage_request(method, bucket, filename, body=None, content_type=None):
     if content_type:
         headers["Content-Type"] = content_type
 
+    if filename is None:
+        base_url = app.config["SUPABASE_URL"].removesuffix("/rest/v1")
+        url = f"{base_url}/storage/v1/object/{quote(bucket, safe='')}"
+    else:
+        url = storage_endpoint(bucket, filename)
+
     request = Request(
-        storage_endpoint(bucket, filename),
+        url,
         data=body,
         headers=headers,
         method=method,
@@ -109,11 +114,13 @@ def upload_storage_file(pdf_file, filename):
 
 def delete_storage_file(filename):
     bucket, object_path = storage_object_path(filename)
+
     storage_request(
-        "POST",
+        "DELETE",
         bucket,
-        "remove",
-        body=json.dumps({"prefixes": [object_path]}).encode("utf-8"),
+        body=json.dumps({
+            "prefixes": [object_path]
+        }).encode("utf-8"),
         content_type="application/json",
     )
 
