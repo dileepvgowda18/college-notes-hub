@@ -1,5 +1,6 @@
 import { useState } from "react";
 import "../../styles/Notes.css";
+import { apiFetch } from "../../lib/api";
 
 export default function EditNoteModal({ note, onClose, onSaved, type = "note" }) {
   const [form, setForm] = useState({
@@ -14,8 +15,6 @@ export default function EditNoteModal({ note, onClose, onSaved, type = "note" })
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const apiBaseUrl = "http://127.0.0.1:5000";
-
   const handleChange = (e) => {
     const { name, value } = e.target;
     setForm((prev) => ({ ...prev, [name]: value }));
@@ -27,17 +26,15 @@ export default function EditNoteModal({ note, onClose, onSaved, type = "note" })
     setError("");
 
     try {
-      const uploader_email = window.localStorage.getItem("userEmail") || undefined;
       const body = { ...form };
-      if (uploader_email) body.uploader_email = uploader_email;
 
       const endpoint = type === "question"
-        ? `${apiBaseUrl}/api/question-papers/${note.id}`
+        ? `/api/question-papers/${note.id}`
         : type === "assignment"
-          ? `${apiBaseUrl}/api/assignments/${note.id}`
-          : `${apiBaseUrl}/api/notes/${note.id}`;
+          ? `/api/assignments/${note.id}`
+          : `/api/notes/${note.id}`;
 
-      const res = await fetch(endpoint, {
+      const res = await apiFetch(endpoint, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),

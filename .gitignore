@@ -24,3 +24,7 @@ backend/uploads/
 backend/.env
 backend/notes.db
 backend/notes-backup.db
+# Python generated files
+**/__pycache__/
+*.py[cod]
+.pytest_cache/

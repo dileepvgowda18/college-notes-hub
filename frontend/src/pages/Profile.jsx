@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import "../styles/Profile.css";
 import { useAuth } from "../context/AuthContext";
+import { apiFetch } from "../lib/api";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL;
 
@@ -156,7 +157,7 @@ function Profile() {
   const [toast, setToast] = useState("");
 
   const getUserEmail = useCallback(() => {
-    return user?.email || window.localStorage.getItem("userEmail");
+    return user?.email || "";
   }, [user]);
 
   const fetchProfile = useCallback(async () => {
@@ -168,7 +169,7 @@ function Profile() {
 
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/profile?email=${encodeURIComponent(email)}`);
+      const res = await apiFetch(`/api/profile?email=${encodeURIComponent(email)}`);
       const data = await res.json();
       if (res.ok && data.success) {
         setProfile(data.profile);
@@ -270,7 +271,7 @@ function Profile() {
 
     setSaving(true);
     try {
-      const res = await fetch(`${API_BASE}/api/profile?email=${encodeURIComponent(email)}`, {
+      const res = await apiFetch(`/api/profile?email=${encodeURIComponent(email)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

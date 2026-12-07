@@ -3,6 +3,7 @@ import "../styles/Notes.css";
 import EditNoteModal from "../components/EditNoteModal/EditNoteModal";
 import CommentsModal from "../components/CommentsModal/CommentsModal";
 import { useAuth } from "../context/AuthContext";
+import { apiFetch } from "../lib/api";
 
 function Notes() {
   const [notes, setNotes] = useState([]);
@@ -48,7 +49,7 @@ function Notes() {
     if (!confirmDelete) return;
 
     try {
-      const response = await fetch(`${apiBaseUrl}/api/notes/${noteId}`, {
+      const response = await apiFetch(`/api/notes/${noteId}`, {
         method: "DELETE",
       });
       const result = await response.json();
@@ -146,7 +147,7 @@ function Notes() {
     const loadFavorites = async () => {
       if (!user || !user.id) return setFavorites(new Set());
       try {
-        const res = await fetch(`${apiBaseUrl}/api/favorites?user_id=${user.id}`);
+        const res = await apiFetch("/api/favorites");
         if (!res.ok) return;
         const data = await res.json();
         const favIds = new Set((data.favorites || []).map((f) => f.id));
@@ -163,7 +164,7 @@ function Notes() {
     const loadMyRatings = async () => {
       if (!user || !user.id) return setMyRatings({});
       try {
-        const res = await fetch(`${apiBaseUrl}/api/my-ratings?user_id=${user.id}`);
+        const res = await apiFetch("/api/my-ratings");
         if (!res.ok) return;
         const data = await res.json();
         const map = {};
@@ -210,7 +211,7 @@ function Notes() {
     if (removing) {
       // remove
       try {
-        const res = await fetch(`${apiBaseUrl}/api/favorites/${noteId}?user_id=${user.id}`, { method: "DELETE" });
+        const res = await apiFetch(`/api/favorites/${noteId}`, { method: "DELETE" });
         const body = await res.json();
         if (res.ok && body.success) {
           const next = new Set(favorites);
@@ -226,10 +227,10 @@ function Notes() {
     } else {
       // add
       try {
-        const res = await fetch(`${apiBaseUrl}/api/favorites`, {
+        const res = await apiFetch("/api/favorites", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ user_id: user.id, note_id: noteId }),
+          body: JSON.stringify({ note_id: noteId }),
         });
         const body = await res.json();
         if (res.ok && body.success) {
@@ -397,10 +398,10 @@ function Notes() {
                       setRatingPending((pending) => new Set(pending).add(note.id));
                       (async () => {
                         try {
-                          const res = await fetch(`${apiBaseUrl}/api/ratings`, {
+                          const res = await apiFetch("/api/ratings", {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ user_id: user.id, note_id: note.id, rating: i }),
+                            body: JSON.stringify({ note_id: note.id, rating: i }),
                           });
                           const body = await res.json();
                           if (res.ok && body.success) {
