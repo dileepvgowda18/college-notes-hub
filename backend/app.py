@@ -4,13 +4,15 @@ import hashlib
 import json
 import secrets
 import smtplib
+import threading
+import time
 from io import BytesIO
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from datetime import datetime
 from email.message import EmailMessage
-from flask import Flask, jsonify, redirect, request, send_file
+from flask import Flask, g, jsonify, redirect, request, send_file
 from flask_cors import CORS
 from dotenv import load_dotenv
 import psycopg2
@@ -20,6 +22,19 @@ from psycopg2.extensions import connection as PostgreSQLConnection
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 
+if __package__:
+    from .auth.decorators import require_supabase_auth, require_supabase_jwt
+    from .auth.supabase_jwt import (
+        SupabaseJWTConfigurationError,
+        validate_supabase_url,
+    )
+else:
+    from auth.decorators import require_supabase_auth, require_supabase_jwt
+    from auth.supabase_jwt import (
+        SupabaseJWTConfigurationError,
+        validate_supabase_url,
+    )
+
 app = Flask(__name__)
 CORS(app)
 
@@ -28,6 +43,10 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 app.config["DATABASE_URL"] = os.getenv("DATABASE_URL")
 app.config["SUPABASE_URL"] = os.getenv("SUPABASE_URL", "").rstrip("/")
 app.config["SUPABASE_SERVICE_ROLE_KEY"] = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+app.config["APP_ENV"] = os.getenv("APP_ENV", "production").strip().lower()
+app.config["SUPABASE_ALLOW_HTTP_LOCAL"] = (
+    os.getenv("SUPABASE_ALLOW_HTTP_LOCAL", "").strip().lower() == "true"
+)
 app.config["DOCUMENTS_BUCKET"] = os.getenv("SUPABASE_DOCUMENTS_BUCKET", "documents")
 app.config["PROFILES_BUCKET"] = os.getenv("SUPABASE_PROFILES_BUCKET", "profiles")
 app.config["FRONTEND_URL"] = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
@@ -36,6 +55,113 @@ app.config["RESET_TOKEN_MINUTES"] = int(os.getenv("RESET_TOKEN_MINUTES", "45"))
 RESET_REQUESTS = {}
 RESET_RATE_LIMIT_SECONDS = int(os.getenv("RESET_RATE_LIMIT_SECONDS", "60"))
 RESET_RESPONSE = "If an account exists for this email, a password reset link has been sent."
+LEGACY_LINK_RATE_LIMIT_SECONDS = 900
+LEGACY_LINK_MAX_ATTEMPTS = 5
+LEGACY_LINK_MAX_RATE_KEYS = 10000
+LEGACY_LINK_ATTEMPTS = {}
+LEGACY_LINK_ATTEMPTS_LOCK = threading.Lock()
+LEGACY_LINK_AUTH_FAILURE = {
+    "success": False,
+    "message": "Unable to link account with the provided credentials.",
+}
+
+
+class SupabaseAuthLookupError(Exception):
+    pass
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _open_supabase_request(auth_request, timeout):
+    return build_opener(_NoRedirectHandler()).open(auth_request, timeout=timeout)
+
+
+EMAIL_ASCII_WHITESPACE = " \t\n\v\f\r"
+EMAIL_ASCII_LOWERCASE = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+)
+NORMALIZED_EMAIL_SQL = (
+    "translate("
+    "btrim({column}, ' ' || chr(9) || chr(10) || chr(11) || chr(12) || chr(13)), "
+    "'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'"
+    ")"
+)
+
+
+def _normalize_email(email):
+    if not isinstance(email, str):
+        return ""
+    return email.strip(EMAIL_ASCII_WHITESPACE).translate(EMAIL_ASCII_LOWERCASE)
+
+
+def _get_supabase_auth_user(auth_user_id):
+    try:
+        supabase_url = validate_supabase_url(
+            app.config["SUPABASE_URL"],
+            environment=app.config["APP_ENV"],
+            allow_http_local=False,
+        )
+    except SupabaseJWTConfigurationError:
+        raise SupabaseAuthLookupError(
+            "Supabase Auth lookup is unavailable."
+        ) from None
+
+    service_key = app.config["SUPABASE_SERVICE_ROLE_KEY"]
+    if not supabase_url or not service_key:
+        raise SupabaseAuthLookupError("Supabase Auth lookup is unavailable.")
+
+    auth_request = Request(
+        f"{supabase_url}/auth/v1/admin/users/{quote(auth_user_id, safe='')}",
+        headers={
+            "Authorization": f"Bearer {service_key}",
+            "apikey": service_key,
+            "Accept": "application/json",
+        },
+        method="GET",
+    )
+    try:
+        with _open_supabase_request(auth_request, timeout=5) as response:
+            result = json.loads(response.read())
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, TypeError):
+        raise SupabaseAuthLookupError(
+            "Supabase Auth lookup is unavailable."
+        ) from None
+
+    if isinstance(result, dict) and isinstance(result.get("user"), dict):
+        result = result["user"]
+    if not isinstance(result, dict) or result.get("id") != auth_user_id:
+        raise SupabaseAuthLookupError("Supabase Auth lookup is unavailable.")
+    return result
+
+
+def _legacy_link_rate_limited():
+    key = (request.remote_addr or "unknown", g.supabase_claims["sub"])
+    now = time.monotonic()
+    with LEGACY_LINK_ATTEMPTS_LOCK:
+        expired = [
+            attempt_key
+            for attempt_key, (started_at, _) in LEGACY_LINK_ATTEMPTS.items()
+            if now - started_at >= LEGACY_LINK_RATE_LIMIT_SECONDS
+        ]
+        for attempt_key in expired:
+            del LEGACY_LINK_ATTEMPTS[attempt_key]
+
+        current = LEGACY_LINK_ATTEMPTS.get(key)
+        if current is None:
+            if len(LEGACY_LINK_ATTEMPTS) >= LEGACY_LINK_MAX_RATE_KEYS:
+                return True
+            LEGACY_LINK_ATTEMPTS[key] = (now, 1)
+            return False
+
+        started_at, attempts = current
+        if attempts >= LEGACY_LINK_MAX_ATTEMPTS:
+            return True
+        LEGACY_LINK_ATTEMPTS[key] = (started_at, attempts + 1)
+        return False
 
 
 class StorageError(Exception):
@@ -49,13 +175,29 @@ def storage_object_path(filename):
 
 
 def storage_endpoint(bucket, filename):
-    base_url = app.config["SUPABASE_URL"].removesuffix("/rest/v1")
+    try:
+        base_url = validate_supabase_url(
+            app.config["SUPABASE_URL"],
+            environment=app.config["APP_ENV"],
+            allow_http_local=False,
+        )
+    except SupabaseJWTConfigurationError:
+        raise StorageError("Supabase Storage is unavailable.") from None
     service_key = app.config["SUPABASE_SERVICE_ROLE_KEY"]
     if not base_url or not service_key:
         raise StorageError("Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
     return f"{base_url}/storage/v1/object/{quote(bucket, safe='')}/{quote(filename, safe='/')}"
 
 def storage_request(method, bucket, filename=None, body=None, content_type=None):
+    try:
+        base_url = validate_supabase_url(
+            app.config["SUPABASE_URL"],
+            environment=app.config["APP_ENV"],
+            allow_http_local=False,
+        )
+    except SupabaseJWTConfigurationError:
+        raise StorageError("Supabase Storage is unavailable.") from None
+
     headers = {
         "Authorization": f"Bearer {app.config['SUPABASE_SERVICE_ROLE_KEY']}",
         "apikey": app.config["SUPABASE_SERVICE_ROLE_KEY"],
@@ -65,7 +207,6 @@ def storage_request(method, bucket, filename=None, body=None, content_type=None)
         headers["Content-Type"] = content_type
 
     if filename is None:
-        base_url = app.config["SUPABASE_URL"].removesuffix("/rest/v1")
         url = f"{base_url}/storage/v1/object/{quote(bucket, safe='')}"
     else:
         url = storage_endpoint(bucket, filename)
@@ -78,7 +219,7 @@ def storage_request(method, bucket, filename=None, body=None, content_type=None)
     )
 
     try:
-        with urlopen(request, timeout=30) as response:
+        with _open_supabase_request(request, timeout=30) as response:
             return response.read()
 
     except HTTPError as error:
@@ -155,6 +296,15 @@ def get_db():
         database_url,
         connection_factory=DatabaseConnection,
         cursor_factory=DictCursor,
+    )
+
+
+def _email_matches_owner(owner_email, authenticated_user):
+    authenticated_email = authenticated_user["email"]
+    return (
+        isinstance(owner_email, str)
+        and isinstance(authenticated_email, str)
+        and _normalize_email(owner_email) == _normalize_email(authenticated_email)
     )
 
 
@@ -332,15 +482,13 @@ def get_colleges():
     conn.close()
     return jsonify([dict(college) for college in colleges])
 
-@app.route("/api/notes", methods=["GET"])
-def get_notes():
-    uploader_email = request.args.get("uploader_email")
+def _get_notes(uploader_email=None):
     conn = get_db()
-    
+
     query = "SELECT id, title, description, college, department, semester, subject, filename, upload_date, uploader_email, view_count, download_count FROM notes"
     params = []
-    if uploader_email:
-        query += " WHERE uploader_email = %s"
+    if uploader_email is not None:
+        query += f" WHERE {NORMALIZED_EMAIL_SQL.format(column='uploader_email')} = %s"
         params.append(uploader_email)
     query += " ORDER BY id DESC"
 
@@ -348,6 +496,18 @@ def get_notes():
     conn.close()
 
     return jsonify([dict(note) for note in notes])
+
+
+@require_supabase_auth
+def _get_my_notes():
+    return _get_notes(g.authenticated_user["email"])
+
+
+@app.route("/api/notes", methods=["GET"])
+def get_notes():
+    if "uploader_email" in request.args:
+        return _get_my_notes()
+    return _get_notes()
 
 
 @app.route("/api/trending", methods=["GET"])
@@ -391,16 +551,13 @@ def get_trending():
     conn.close()
     return jsonify({"success": True, "notes": [dict(row) for row in rows]})
 
-
-@app.route("/api/question-papers", methods=["GET"])
-def get_question_papers():
-    uploader_email = request.args.get("uploader_email")
+def _get_question_papers(uploader_email=None):
     conn = get_db()
-    
+
     query = "SELECT id, title, description, college, department, semester, subject, year, filename, upload_date, uploader_email, download_count, view_count FROM question_papers"
     params = []
-    if uploader_email:
-        query += " WHERE uploader_email = %s"
+    if uploader_email is not None:
+        query += f" WHERE {NORMALIZED_EMAIL_SQL.format(column='uploader_email')} = %s"
         params.append(uploader_email)
     query += " ORDER BY id DESC"
 
@@ -410,14 +567,24 @@ def get_question_papers():
     return jsonify([dict(paper) for paper in papers])
 
 
-@app.route("/api/assignments", methods=["GET"])
-def get_assignments():
-    uploader_email = request.args.get("uploader_email")
+@require_supabase_auth
+def _get_my_question_papers():
+    return _get_question_papers(g.authenticated_user["email"])
+
+
+@app.route("/api/question-papers", methods=["GET"])
+def get_question_papers():
+    if "uploader_email" in request.args:
+        return _get_my_question_papers()
+    return _get_question_papers()
+
+
+def _get_assignments(uploader_email=None):
     conn = get_db()
     query = "SELECT id, title, description, college, department, semester, subject, year, filename, upload_date, uploader_email, view_count, download_count FROM assignments"
     params = []
-    if uploader_email:
-        query += " WHERE uploader_email = %s"
+    if uploader_email is not None:
+        query += f" WHERE {NORMALIZED_EMAIL_SQL.format(column='uploader_email')} = %s"
         params.append(uploader_email)
     query += " ORDER BY id DESC"
     assignments = conn.execute(query, params).fetchall()
@@ -425,7 +592,20 @@ def get_assignments():
     return jsonify([dict(assignment) for assignment in assignments])
 
 
+@require_supabase_auth
+def _get_my_assignments():
+    return _get_assignments(g.authenticated_user["email"])
+
+
+@app.route("/api/assignments", methods=["GET"])
+def get_assignments():
+    if "uploader_email" in request.args:
+        return _get_my_assignments()
+    return _get_assignments()
+
+
 @app.route("/api/upload-assignment", methods=["POST"])
+@require_supabase_auth
 def upload_assignment():
     title = request.form.get("title", "").strip()
     description = request.form.get("description", "").strip()
@@ -434,10 +614,10 @@ def upload_assignment():
     semester = request.form.get("semester", "").strip()
     subject = request.form.get("subject", "").strip()
     year = request.form.get("year", "").strip()
-    uploader_email = request.form.get("uploader_email", "").strip()
+    uploader_email = g.authenticated_user["email"]
     pdf_file = request.files.get("pdf")
 
-    if not all([title, description, college, department, semester, subject, year, uploader_email]) or pdf_file is None:
+    if not all([title, description, college, department, semester, subject, year]) or pdf_file is None:
         return jsonify({"success": False, "message": "All fields are required"}), 400
     if pdf_file.filename == "":
         return jsonify({"success": False, "message": "No file selected"}), 400
@@ -467,19 +647,19 @@ def upload_assignment():
 
 
 @app.route("/api/assignments/<int:assignment_id>", methods=["PUT"])
+@require_supabase_auth
 def update_assignment(assignment_id):
     data = request.get_json(silent=True) or {}
-    uploader_email = data.get("uploader_email", "").strip()
     fields = [data.get(key, "").strip() for key in ("title", "description", "college", "department", "semester", "subject", "year")]
-    if not all(fields) or not uploader_email:
+    if not all(fields):
         return jsonify({"success": False, "message": "All fields are required"}), 400
 
     conn = get_db()
-    assignment = conn.execute("SELECT uploader_email FROM assignments WHERE id = %s", (assignment_id,)).fetchone()
+    assignment = conn.execute("SELECT uploader_email FROM assignments WHERE id = %s FOR UPDATE", (assignment_id,)).fetchone()
     if assignment is None:
         conn.close()
         return jsonify({"success": False, "message": "Assignment not found"}), 404
-    if assignment["uploader_email"] != uploader_email:
+    if not _email_matches_owner(assignment["uploader_email"], g.authenticated_user):
         conn.close()
         return jsonify({"success": False, "message": "Unauthorized"}), 403
     conn.execute(
@@ -492,14 +672,14 @@ def update_assignment(assignment_id):
 
 
 @app.route("/api/assignments/<int:assignment_id>", methods=["DELETE"])
+@require_supabase_auth
 def delete_assignment(assignment_id):
-    uploader_email = request.args.get("uploader_email", "").strip()
     conn = get_db()
-    assignment = conn.execute("SELECT filename, uploader_email FROM assignments WHERE id = %s", (assignment_id,)).fetchone()
+    assignment = conn.execute("SELECT filename, uploader_email FROM assignments WHERE id = %s FOR UPDATE", (assignment_id,)).fetchone()
     if assignment is None:
         conn.close()
         return jsonify({"success": False, "message": "Assignment not found"}), 404
-    if assignment["uploader_email"] != uploader_email:
+    if not _email_matches_owner(assignment["uploader_email"], g.authenticated_user):
         conn.close()
         return jsonify({"success": False, "message": "Unauthorized"}), 403
     try:
@@ -542,6 +722,7 @@ def download_assignment(assignment_id):
 
 
 @app.route("/api/upload-question-paper", methods=["POST"])
+@require_supabase_auth
 def upload_question_paper():
     title = request.form.get("title", "").strip()
     description = request.form.get("description", "").strip()
@@ -571,7 +752,7 @@ def upload_question_paper():
         return jsonify({"success": False, "message": str(error)}), 503
 
     conn = get_db()
-    uploader_email = request.form.get("uploader_email", None)
+    uploader_email = g.authenticated_user["email"]
     conn.execute(
         """
         INSERT INTO question_papers (title, description, college, department, semester, subject, year, filename, upload_date, uploader_email)
@@ -597,6 +778,7 @@ def upload_question_paper():
 
 
 @app.route("/api/upload-note", methods=["POST"])
+@require_supabase_auth
 def upload_note():
     title = request.form.get("title", "").strip()
     description = request.form.get("description", "").strip()
@@ -634,7 +816,7 @@ def upload_note():
         return jsonify({"success": False, "message": str(error)}), 503
 
     conn = get_db()
-    uploader_email = request.form.get("uploader_email", None)
+    uploader_email = g.authenticated_user["email"]
 
     conn.execute(
         """
@@ -666,7 +848,7 @@ def upload_note():
 def register():
     data = request.get_json(silent=True) or {}
     name = data.get("name", "").strip()
-    email = data.get("email", "").strip().lower()
+    email = _normalize_email(data.get("email", ""))
     college = data.get("college", "").strip()
     department = data.get("department", "").strip()
     semester = data.get("semester", "").strip()
@@ -675,24 +857,38 @@ def register():
     if not name or not email or not password:
         return jsonify({"success": False, "message": "Name, email and password are required"}), 400
 
-    conn = get_db()
-    existing = conn.execute("SELECT id FROM users WHERE email = %s", (email,)).fetchone()
-    if existing:
-        conn.close()
+    conn = None
+    try:
+        conn = get_db()
+        existing = conn.execute(
+            f"SELECT id FROM public.users WHERE {NORMALIZED_EMAIL_SQL.format(column='email')} = %s LIMIT 1",
+            (email,),
+        ).fetchone()
+        if existing:
+            return jsonify({"success": False, "message": "Email already registered"}), 400
+
+        password_hash = generate_password_hash(password)
+        created_at = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+
+        conn.execute(
+            """
+            INSERT INTO public.users (name, email, password_hash, created_at, college, department, semester, is_verified)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 1)
+            """,
+            (name, email, password_hash, created_at, college or None, department or None, semester or None),
+        )
+        conn.commit()
+    except psycopg2.IntegrityError:
+        if conn is not None:
+            conn.rollback()
         return jsonify({"success": False, "message": "Email already registered"}), 400
-
-    password_hash = generate_password_hash(password)
-    created_at = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
-
-    conn.execute(
-        """
-        INSERT INTO users (name, email, password_hash, created_at, college, department, semester, is_verified)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, 1)
-        """,
-        (name, email, password_hash, created_at, college or None, department or None, semester or None),
-    )
-    conn.commit()
-    conn.close()
+    except (psycopg2.Error, RuntimeError):
+        if conn is not None:
+            conn.rollback()
+        return jsonify({"success": False, "message": "Registration is temporarily unavailable"}), 500
+    finally:
+        if conn is not None:
+            conn.close()
 
     return jsonify({"success": True, "message": "Account created successfully"}), 201
 
@@ -700,17 +896,24 @@ def register():
 @app.route("/api/login", methods=["POST"])
 def login():
     data = request.get_json(silent=True) or {}
-    email = (data.get("email", "") or "").strip().lower()
+    email = _normalize_email(data.get("email", ""))
     password = data.get("password", "")
 
     if not email or not password:
         return jsonify({"success": False, "message": "Email and password are required"}), 400
 
     conn = get_db()
-    user = conn.execute("SELECT id, name, email, password_hash FROM users WHERE email = %s", (email,)).fetchone()
+    user = conn.execute(
+        f"SELECT id, name, email, password_hash, password_auth_enabled "
+        f"FROM public.users WHERE {NORMALIZED_EMAIL_SQL.format(column='email')} = %s",
+        (email,),
+    ).fetchone()
     conn.close()
 
     if user is None:
+        return jsonify({"success": False, "message": "Invalid email or password"}), 401
+
+    if not user["password_auth_enabled"]:
         return jsonify({"success": False, "message": "Invalid email or password"}), 401
 
     if not check_password_hash(user["password_hash"], password):
@@ -722,7 +925,7 @@ def login():
 @app.route("/api/forgot-password", methods=["POST"])
 def forgot_password():
     data = request.get_json(silent=True) or {}
-    email = (data.get("email", "") or "").strip().lower()
+    email = _normalize_email(data.get("email", ""))
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
         return jsonify({"success": False, "message": "Please enter a valid email address."}), 400
 
@@ -739,8 +942,12 @@ def forgot_password():
     RESET_REQUESTS[client_key] = now
 
     conn = get_db()
-    user = conn.execute("SELECT id FROM users WHERE email = %s", (email,)).fetchone()
-    if user is None:
+    user = conn.execute(
+        f"SELECT id, password_auth_enabled FROM public.users "
+        f"WHERE {NORMALIZED_EMAIL_SQL.format(column='email')} = %s",
+        (email,),
+    ).fetchone()
+    if user is None or not user["password_auth_enabled"]:
         conn.close()
         return jsonify({"success": True, "message": RESET_RESPONSE})
 
@@ -780,10 +987,15 @@ def reset_password():
 
     conn = get_db()
     user = conn.execute(
-        "SELECT id, reset_token_hash, reset_token_expires_at FROM users WHERE reset_token_hash = %s",
+        "SELECT id, reset_token_hash, reset_token_expires_at, password_auth_enabled "
+        "FROM public.users WHERE reset_token_hash = %s",
         (hash_reset_token(token),),
     ).fetchone()
     if user is None:
+        conn.close()
+        return jsonify({"success": False, "code": "invalid", "message": "Invalid reset link"}), 400
+
+    if not user["password_auth_enabled"]:
         conn.close()
         return jsonify({"success": False, "code": "invalid", "message": "Invalid reset link"}), 400
 
@@ -804,47 +1016,402 @@ def reset_password():
     return jsonify({"success": True, "message": "Password reset successful"})
 
 
+def _validate_bootstrap_profile(data):
+    allowed_fields = {"name", "college", "department", "semester"}
+    if not isinstance(data, dict) or set(data) - allowed_fields or "name" not in data:
+        return None
+
+    profile = {}
+    limits = {"name": 200, "college": 200, "department": 120, "semester": 32}
+    for field, limit in limits.items():
+        value = data.get(field, "")
+        if not isinstance(value, str):
+            return None
+        value = value.strip()
+        if len(value) > limit or (field == "name" and not value):
+            return None
+        profile[field] = value or None
+    return profile
+
+
+def _bootstrap_conflict():
+    return jsonify({
+        "success": False,
+        "message": "Account cannot be created. If you have an existing account, use account linking.",
+    }), 409
+
+
+@app.route("/api/auth/bootstrap", methods=["POST"])
+@require_supabase_jwt
+def bootstrap_supabase_user():
+    profile = _validate_bootstrap_profile(request.get_json(silent=True))
+    if profile is None:
+        return jsonify({
+            "success": False,
+            "message": "Only a valid name, college, department, and semester may be provided.",
+        }), 400
+
+    auth_user_id = g.supabase_claims["sub"]
+    try:
+        auth_user = _get_supabase_auth_user(auth_user_id)
+    except SupabaseAuthLookupError:
+        return jsonify({
+            "success": False,
+            "message": "Account verification is temporarily unavailable.",
+        }), 503
+
+    email = _normalize_email(auth_user.get("email"))
+    if (
+        auth_user.get("id") != auth_user_id
+        or not email
+        or not auth_user.get("email_confirmed_at")
+    ):
+        return jsonify({
+            "success": False,
+            "message": "A confirmed Supabase email is required.",
+        }), 401
+
+    connection = None
+    try:
+        connection = get_db()
+        mapped_user = connection.execute(
+            """
+            SELECT id, email
+            FROM public.users
+            WHERE auth_user_id = %s
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (auth_user_id,),
+        ).fetchone()
+
+        if mapped_user is not None:
+            if _normalize_email(mapped_user["email"]) == email:
+                application_user_id = mapped_user["id"]
+                connection.rollback()
+                return jsonify({
+                    "success": True,
+                    "already_bootstrapped": True,
+                    "application_user_id": application_user_id,
+                })
+            connection.rollback()
+            return _bootstrap_conflict()
+
+        email_owner = connection.execute(
+            f"""
+            SELECT id
+            FROM public.users
+            WHERE {NORMALIZED_EMAIL_SQL.format(column='email')} = %s
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (email,),
+        ).fetchone()
+        if email_owner is not None:
+            connection.rollback()
+            return _bootstrap_conflict()
+
+        generated_secret = secrets.token_urlsafe(48)
+        password_hash = generate_password_hash(generated_secret)
+        created_at = datetime.utcnow()
+        inserted_user = connection.execute(
+            """
+            INSERT INTO public.users (
+                name, email, password_hash, created_at, college, department,
+                semester, is_verified, auth_user_id, password_auth_enabled
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 1, %s, FALSE)
+            RETURNING id
+            """,
+            (
+                profile["name"],
+                email,
+                password_hash,
+                created_at,
+                profile["college"],
+                profile["department"],
+                profile["semester"],
+                auth_user_id,
+            ),
+        ).fetchone()
+        if inserted_user is None:
+            connection.rollback()
+            return jsonify({
+                "success": False,
+                "message": "Account bootstrap is temporarily unavailable.",
+            }), 500
+
+        connection.commit()
+        return jsonify({
+            "success": True,
+            "already_bootstrapped": False,
+            "application_user_id": inserted_user["id"],
+        }), 201
+    except psycopg2.IntegrityError as error:
+        if connection is not None:
+            connection.rollback()
+        constraint_name = getattr(getattr(error, "diag", None), "constraint_name", None)
+        if constraint_name == "users_auth_user_id_key":
+            try:
+                existing_user = connection.execute(
+                    """
+                    SELECT id, email
+                    FROM public.users
+                    WHERE auth_user_id = %s
+                    LIMIT 1
+                    """,
+                    (auth_user_id,),
+                ).fetchone()
+                connection.rollback()
+            except (psycopg2.Error, RuntimeError):
+                return jsonify({
+                    "success": False,
+                    "message": "Account bootstrap is temporarily unavailable.",
+                }), 500
+            if (
+                existing_user is not None
+                and _normalize_email(existing_user["email"]) == email
+            ):
+                return jsonify({
+                    "success": True,
+                    "already_bootstrapped": True,
+                    "application_user_id": existing_user["id"],
+                })
+            return _bootstrap_conflict()
+        if constraint_name == "users_normalized_email_key":
+            return _bootstrap_conflict()
+        return jsonify({
+            "success": False,
+            "message": "Account bootstrap is temporarily unavailable.",
+        }), 500
+    except (psycopg2.Error, RuntimeError):
+        if connection is not None:
+            connection.rollback()
+        return jsonify({
+            "success": False,
+            "message": "Account bootstrap is temporarily unavailable.",
+        }), 500
+    except Exception:
+        if connection is not None:
+            connection.rollback()
+        return jsonify({
+            "success": False,
+            "message": "Account bootstrap is temporarily unavailable.",
+        }), 500
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+@app.route("/api/auth/link-legacy", methods=["POST"])
+@require_supabase_jwt
+def link_legacy_account():
+    if _legacy_link_rate_limited():
+        return jsonify({
+            "success": False,
+            "message": "Too many account-linking attempts. Try again later.",
+        }), 429
+
+    data = request.get_json(silent=True)
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"legacy_email", "password"}
+        or not isinstance(data["legacy_email"], str)
+        or not isinstance(data["password"], str)
+    ):
+        return jsonify({
+            "success": False,
+            "message": "legacy_email and password are required.",
+        }), 400
+
+    legacy_email = _normalize_email(data["legacy_email"])
+    password = data["password"]
+    if (
+        not legacy_email
+        or len(legacy_email) > 320
+        or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", legacy_email)
+        or not password
+        or len(password) > 1024
+    ):
+        return jsonify({
+            "success": False,
+            "message": "legacy_email and password are required.",
+        }), 400
+
+    auth_user_id = g.supabase_claims["sub"]
+    try:
+        supabase_user = _get_supabase_auth_user(auth_user_id)
+    except SupabaseAuthLookupError:
+        return jsonify({
+            "success": False,
+            "message": "Account linking is temporarily unavailable.",
+        }), 503
+
+    supabase_email = _normalize_email(supabase_user.get("email"))
+    if not supabase_user.get("email_confirmed_at") or not supabase_email:
+        return jsonify(LEGACY_LINK_AUTH_FAILURE), 401
+
+    conn = None
+    try:
+        conn = get_db()
+        legacy_users = conn.execute(
+            f"""
+            SELECT id, email, password_hash, auth_user_id
+            FROM public.users
+            WHERE {NORMALIZED_EMAIL_SQL.format(column='email')} = %s
+            FOR UPDATE
+            """,
+            (legacy_email,),
+        ).fetchall()
+        if len(legacy_users) != 1:
+            conn.rollback()
+            return jsonify(LEGACY_LINK_AUTH_FAILURE), 401
+
+        legacy_user = legacy_users[0]
+        try:
+            password_matches = check_password_hash(
+                legacy_user["password_hash"],
+                password,
+            )
+        except (TypeError, ValueError):
+            password_matches = False
+
+        if (
+            not password_matches
+            or _normalize_email(legacy_user["email"]) != legacy_email
+            or _normalize_email(legacy_user["email"]) != supabase_email
+        ):
+            conn.rollback()
+            return jsonify(LEGACY_LINK_AUTH_FAILURE), 401
+
+        existing_auth_user_id = legacy_user["auth_user_id"]
+        if existing_auth_user_id is not None:
+            if str(existing_auth_user_id).lower() == auth_user_id.lower():
+                conn.rollback()
+                return jsonify({
+                    "success": True,
+                    "message": "Account is already linked.",
+                    "already_linked": True,
+                })
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "message": "This account cannot be linked.",
+            }), 409
+
+        mapped_user = conn.execute(
+            """
+            SELECT id
+            FROM public.users
+            WHERE auth_user_id = %s AND id <> %s
+            FOR UPDATE
+            """,
+            (auth_user_id, legacy_user["id"]),
+        ).fetchone()
+        if mapped_user is not None:
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "message": "This account cannot be linked.",
+            }), 409
+
+        linked_user = conn.execute(
+            """
+            UPDATE public.users
+            SET auth_user_id = %s
+            WHERE id = %s AND auth_user_id IS NULL
+            RETURNING id
+            """,
+            (auth_user_id, legacy_user["id"]),
+        ).fetchone()
+        if linked_user is None:
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "message": "This account cannot be linked.",
+            }), 409
+
+        conn.commit()
+        return jsonify({
+            "success": True,
+            "message": "Account linked successfully.",
+            "already_linked": False,
+        })
+    except psycopg2.IntegrityError as error:
+        if conn is not None:
+            conn.rollback()
+        constraint_name = getattr(getattr(error, "diag", None), "constraint_name", None)
+        if constraint_name == "users_auth_user_id_key":
+            return jsonify({
+                "success": False,
+                "message": "This account cannot be linked.",
+            }), 409
+        return jsonify({
+            "success": False,
+            "message": "Account linking is temporarily unavailable.",
+        }), 500
+    except (psycopg2.Error, RuntimeError):
+        if conn is not None:
+            conn.rollback()
+        return jsonify({
+            "success": False,
+            "message": "Account linking is temporarily unavailable.",
+        }), 500
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+        return jsonify({
+            "success": False,
+            "message": "Account linking is temporarily unavailable.",
+        }), 500
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 @app.route("/api/profile", methods=["GET"])
 @app.route("/api/profile/<path:email>", methods=["GET"])
+@require_supabase_auth
 def get_profile(email=None):
-    email = (email or request.args.get("email") or "").strip().lower()
-    if not email:
-        return jsonify({"success": False, "message": "Email is required"}), 400
+    authenticated_user = g.authenticated_user
+    user_id = authenticated_user["id"]
+    email = authenticated_user["email"]
 
     conn = get_db()
     user = conn.execute(
-        "SELECT id, name, email, created_at, college, department, semester, profile_image, avatar_filename, total_downloads, total_views FROM users WHERE email = %s",
-        (email,),
+        "SELECT id, name, email, created_at, college, department, semester, profile_image, avatar_filename, total_downloads, total_views FROM public.users WHERE id = %s",
+        (user_id,),
     ).fetchone()
     if user is None:
         conn.close()
         return jsonify({"success": False, "message": "User not found"}), 404
 
-    total_uploaded_notes = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = %s", (email,)).fetchone()[0]
-    total_uploaded_question_papers = conn.execute("SELECT COUNT(*) as cnt FROM question_papers WHERE uploader_email = %s", (email,)).fetchone()[0]
-    total_uploaded_assignments = conn.execute("SELECT COUNT(*) as cnt FROM assignments WHERE uploader_email = %s", (email,)).fetchone()[0]
+    normalized_uploader_email = NORMALIZED_EMAIL_SQL.format(column="uploader_email")
+    total_uploaded_notes = conn.execute(f"SELECT COUNT(*) as cnt FROM notes WHERE {normalized_uploader_email} = %s", (email,)).fetchone()[0]
+    total_uploaded_question_papers = conn.execute(f"SELECT COUNT(*) as cnt FROM question_papers WHERE {normalized_uploader_email} = %s", (email,)).fetchone()[0]
+    total_uploaded_assignments = conn.execute(f"SELECT COUNT(*) as cnt FROM assignments WHERE {normalized_uploader_email} = %s", (email,)).fetchone()[0]
     note_downloads = conn.execute(
-        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM notes WHERE uploader_email = %s",
+        f"SELECT COALESCE(SUM(download_count), 0) as cnt FROM notes WHERE {normalized_uploader_email} = %s",
         (email,),
     ).fetchone()[0]
     question_paper_downloads = conn.execute(
-        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM question_papers WHERE uploader_email = %s",
+        f"SELECT COALESCE(SUM(download_count), 0) as cnt FROM question_papers WHERE {normalized_uploader_email} = %s",
         (email,),
     ).fetchone()[0]
     assignment_downloads = conn.execute(
-        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM assignments WHERE uploader_email = %s",
+        f"SELECT COALESCE(SUM(download_count), 0) as cnt FROM assignments WHERE {normalized_uploader_email} = %s",
         (email,),
     ).fetchone()[0]
     note_views = conn.execute(
-        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM notes WHERE uploader_email = %s",
+        f"SELECT COALESCE(SUM(view_count), 0) as cnt FROM notes WHERE {normalized_uploader_email} = %s",
         (email,),
     ).fetchone()[0]
     question_paper_views = conn.execute(
-        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM question_papers WHERE uploader_email = %s",
+        f"SELECT COALESCE(SUM(view_count), 0) as cnt FROM question_papers WHERE {normalized_uploader_email} = %s",
         (email,),
     ).fetchone()[0]
     assignment_views = conn.execute(
-        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM assignments WHERE uploader_email = %s",
+        f"SELECT COALESCE(SUM(view_count), 0) as cnt FROM assignments WHERE {normalized_uploader_email} = %s",
         (email,),
     ).fetchone()[0]
     conn.close()
@@ -873,10 +1440,11 @@ def get_profile(email=None):
 
 @app.route("/api/profile", methods=["PUT"])
 @app.route("/api/profile/<path:email>", methods=["PUT"])
+@require_supabase_auth
 def update_profile(email=None):
-    email = (email or request.args.get("email") or "").strip().lower()
-    if not email:
-        return jsonify({"success": False, "message": "Email is required"}), 400
+    authenticated_user = g.authenticated_user
+    user_id = authenticated_user["id"]
+    email = authenticated_user["email"]
 
     data = request.get_json(silent=True) or {}
     college = (data.get("college") or "").strip()
@@ -890,46 +1458,47 @@ def update_profile(email=None):
         }), 400
 
     conn = get_db()
-    user = conn.execute("SELECT id FROM users WHERE email = %s", (email,)).fetchone()
+    user = conn.execute("SELECT id FROM public.users WHERE id = %s", (user_id,)).fetchone()
     if user is None:
         conn.close()
         return jsonify({"success": False, "message": "User not found"}), 404
 
     conn.execute(
-        "UPDATE users SET college = %s, department = %s, semester = %s WHERE email = %s",
-        (college, department, semester, email),
+        "UPDATE public.users SET college = %s, department = %s, semester = %s WHERE id = %s",
+        (college, department, semester, user_id),
     )
     conn.commit()
 
     updated = conn.execute(
-        "SELECT name, email, created_at, college, department, semester, profile_image, avatar_filename, total_downloads, total_views FROM users WHERE email = %s",
-        (email,),
+        "SELECT name, email, created_at, college, department, semester, profile_image, avatar_filename, total_downloads, total_views FROM public.users WHERE id = %s",
+        (user_id,),
     ).fetchone()
-    total_uploaded_notes = conn.execute("SELECT COUNT(*) as cnt FROM notes WHERE uploader_email = %s", (email,)).fetchone()[0]
-    total_uploaded_question_papers = conn.execute("SELECT COUNT(*) as cnt FROM question_papers WHERE uploader_email = %s", (email,)).fetchone()[0]
-    total_uploaded_assignments = conn.execute("SELECT COUNT(*) as cnt FROM assignments WHERE uploader_email = %s", (email,)).fetchone()[0]
+    normalized_uploader_email = NORMALIZED_EMAIL_SQL.format(column="uploader_email")
+    total_uploaded_notes = conn.execute(f"SELECT COUNT(*) as cnt FROM notes WHERE {normalized_uploader_email} = %s", (email,)).fetchone()[0]
+    total_uploaded_question_papers = conn.execute(f"SELECT COUNT(*) as cnt FROM question_papers WHERE {normalized_uploader_email} = %s", (email,)).fetchone()[0]
+    total_uploaded_assignments = conn.execute(f"SELECT COUNT(*) as cnt FROM assignments WHERE {normalized_uploader_email} = %s", (email,)).fetchone()[0]
     note_downloads = conn.execute(
-        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM notes WHERE uploader_email = %s",
+        f"SELECT COALESCE(SUM(download_count), 0) as cnt FROM notes WHERE {normalized_uploader_email} = %s",
         (email,),
     ).fetchone()[0]
     question_paper_downloads = conn.execute(
-        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM question_papers WHERE uploader_email = %s",
+        f"SELECT COALESCE(SUM(download_count), 0) as cnt FROM question_papers WHERE {normalized_uploader_email} = %s",
         (email,),
     ).fetchone()[0]
     assignment_downloads = conn.execute(
-        "SELECT COALESCE(SUM(download_count), 0) as cnt FROM assignments WHERE uploader_email = %s",
+        f"SELECT COALESCE(SUM(download_count), 0) as cnt FROM assignments WHERE {normalized_uploader_email} = %s",
         (email,),
     ).fetchone()[0]
     note_views = conn.execute(
-        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM notes WHERE uploader_email = %s",
+        f"SELECT COALESCE(SUM(view_count), 0) as cnt FROM notes WHERE {normalized_uploader_email} = %s",
         (email,),
     ).fetchone()[0]
     question_paper_views = conn.execute(
-        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM question_papers WHERE uploader_email = %s",
+        f"SELECT COALESCE(SUM(view_count), 0) as cnt FROM question_papers WHERE {normalized_uploader_email} = %s",
         (email,),
     ).fetchone()[0]
     assignment_views = conn.execute(
-        "SELECT COALESCE(SUM(view_count), 0) as cnt FROM assignments WHERE uploader_email = %s",
+        f"SELECT COALESCE(SUM(view_count), 0) as cnt FROM assignments WHERE {normalized_uploader_email} = %s",
         (email,),
     ).fetchone()[0]
     conn.close()
@@ -957,9 +1526,9 @@ def update_profile(email=None):
 
 
 @app.route("/api/notes/<int:note_id>", methods=["PUT"])
+@require_supabase_auth
 def update_note(note_id):
     data = request.get_json(silent=True) or {}
-    uploader_email = data.get("uploader_email")
     title = data.get("title", "").strip()
     description = data.get("description", "").strip()
     college = data.get("college", "").strip()
@@ -974,12 +1543,12 @@ def update_note(note_id):
         }), 400
 
     conn = get_db()
-    note = conn.execute("SELECT uploader_email FROM notes WHERE id = %s", (note_id,)).fetchone()
+    note = conn.execute("SELECT uploader_email FROM notes WHERE id = %s FOR UPDATE", (note_id,)).fetchone()
     if note is None:
         conn.close()
         return jsonify({"success": False, "message": "Note not found"}), 404
 
-    if uploader_email and note["uploader_email"] != uploader_email:
+    if not _email_matches_owner(note["uploader_email"], g.authenticated_user):
         conn.close()
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
@@ -998,16 +1567,15 @@ def update_note(note_id):
 
 
 @app.route("/api/notes/<int:note_id>", methods=["DELETE"])
+@require_supabase_auth
 def delete_note(note_id):
-    uploader_email = request.args.get("uploader_email")
-
     conn = get_db()
-    note = conn.execute("SELECT filename, uploader_email FROM notes WHERE id = %s", (note_id,)).fetchone()
+    note = conn.execute("SELECT filename, uploader_email FROM notes WHERE id = %s FOR UPDATE", (note_id,)).fetchone()
     if note is None:
         conn.close()
         return jsonify({"success": False, "message": "Note not found"}), 404
 
-    if uploader_email and note["uploader_email"] != uploader_email:
+    if not _email_matches_owner(note["uploader_email"], g.authenticated_user):
         conn.close()
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
@@ -1069,21 +1637,16 @@ def serve_uploaded_file(filename):
 
 # Favorites (bookmarks) APIs
 @app.route("/api/favorites", methods=["POST"])
+@require_supabase_auth
 def add_favorite():
     data = request.get_json(silent=True) or {}
-    user_id = data.get("user_id")
+    user_id = g.authenticated_user["id"]
     note_id = data.get("note_id")
 
-    if not user_id or not note_id:
-        return jsonify({"success": False, "message": "user_id and note_id are required"}), 400
+    if not note_id:
+        return jsonify({"success": False, "message": "note_id is required"}), 400
 
     conn = get_db()
-    
-    # Verify user exists
-    user = conn.execute("SELECT id FROM users WHERE id = %s", (user_id,)).fetchone()
-    if user is None:
-        conn.close()
-        return jsonify({"success": False, "message": "User not found"}), 404
 
     # Verify note exists
     note = conn.execute("SELECT id FROM notes WHERE id = %s", (note_id,)).fetchone()
@@ -1107,10 +1670,9 @@ def add_favorite():
 
 
 @app.route("/api/favorites", methods=["GET"])
+@require_supabase_auth
 def get_favorites():
-    user_id = request.args.get("user_id")
-    if not user_id:
-        return jsonify({"success": False, "message": "user_id query parameter is required"}), 400
+    user_id = g.authenticated_user["id"]
 
     conn = get_db()
     
@@ -1132,10 +1694,9 @@ def get_favorites():
 
 
 @app.route("/api/favorites/<int:note_id>", methods=["DELETE"])
+@require_supabase_auth
 def remove_favorite(note_id):
-    user_id = request.args.get("user_id") or (request.get_json(silent=True) or {}).get("user_id")
-    if not user_id:
-        return jsonify({"success": False, "message": "user_id is required"}), 400
+    user_id = g.authenticated_user["id"]
 
     conn = get_db()
     
@@ -1151,14 +1712,15 @@ def remove_favorite(note_id):
 
 # Ratings APIs
 @app.route("/api/ratings", methods=["POST"])
+@require_supabase_auth
 def submit_rating():
     data = request.get_json(silent=True) or {}
-    user_id = data.get("user_id")
+    user_id = g.authenticated_user["id"]
     note_id = data.get("note_id")
     rating = data.get("rating")
 
-    if not user_id or not note_id or rating is None:
-        return jsonify({"success": False, "message": "user_id, note_id and rating are required"}), 400
+    if not note_id or rating is None:
+        return jsonify({"success": False, "message": "note_id and rating are required"}), 400
 
     try:
         rating = int(rating)
@@ -1170,12 +1732,6 @@ def submit_rating():
 
     conn = get_db()
     
-    # verify user and note exist
-    user = conn.execute("SELECT id FROM users WHERE id = %s", (user_id,)).fetchone()
-    if user is None:
-        conn.close()
-        return jsonify({"success": False, "message": "User not found"}), 404
-
     note = conn.execute("SELECT id FROM notes WHERE id = %s", (note_id,)).fetchone()
     if note is None:
         conn.close()
@@ -1217,10 +1773,9 @@ def get_ratings_for_note(note_id):
 
 
 @app.route("/api/my-ratings", methods=["GET"])
+@require_supabase_auth
 def get_my_ratings():
-    user_id = request.args.get("user_id")
-    if not user_id:
-        return jsonify({"success": False, "message": "user_id is required"}), 400
+    user_id = g.authenticated_user["id"]
 
     conn = get_db()
     rows = conn.execute("SELECT note_id, rating, created_at FROM ratings WHERE user_id = %s", (user_id,)).fetchall()
@@ -1232,15 +1787,16 @@ def get_my_ratings():
 
 # Comments APIs (minimal safe implementation)
 @app.route("/api/comments", methods=["POST"])
+@require_supabase_auth
 def post_comment():
     data = request.get_json(silent=True) or {}
     note_id = data.get("note_id")
-    user_email = (data.get("user_email") or "").strip()
-    user_name = (data.get("user_name") or "").strip()
+    user_email = g.authenticated_user["email"]
+    user_name = g.authenticated_user["name"]
     comment = (data.get("comment") or "").strip()
 
-    if not note_id or not user_email or not user_name or comment == "":
-        return jsonify({"success": False, "message": "note_id, user_email, user_name and non-empty comment are required"}), 400
+    if not note_id or comment == "":
+        return jsonify({"success": False, "message": "note_id and non-empty comment are required"}), 400
 
     conn = get_db()
     cur = conn.execute("SELECT id FROM notes WHERE id = %s", (note_id,)).fetchone()
@@ -1274,18 +1830,15 @@ def get_comments(note_id):
 
 
 @app.route("/api/comments/<int:comment_id>", methods=["DELETE"])
+@require_supabase_auth
 def delete_comment(comment_id):
-    user_email = request.args.get("user_email") or (request.get_json(silent=True) or {}).get("user_email")
-    if not user_email:
-        return jsonify({"success": False, "message": "user_email is required"}), 400
-
     conn = get_db()
-    row = conn.execute("SELECT id, user_email FROM comments WHERE id = %s", (comment_id,)).fetchone()
+    row = conn.execute("SELECT id, user_email FROM comments WHERE id = %s FOR UPDATE", (comment_id,)).fetchone()
     if row is None:
         conn.close()
         return jsonify({"success": False, "message": "Comment not found"}), 404
 
-    if str(row["user_email"]) != str(user_email):
+    if not _email_matches_owner(row["user_email"], g.authenticated_user):
         conn.close()
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
@@ -1296,9 +1849,9 @@ def delete_comment(comment_id):
 
 
 @app.route("/api/question-papers/<int:paper_id>", methods=["PUT"])
+@require_supabase_auth
 def update_question_paper(paper_id):
     data = request.get_json(silent=True) or {}
-    uploader_email = data.get("uploader_email")
     title = data.get("title", "").strip()
     description = data.get("description", "").strip()
     college = data.get("college", "").strip()
@@ -1311,12 +1864,12 @@ def update_question_paper(paper_id):
         return jsonify({"success": False, "message": "All fields are required"}), 400
 
     conn = get_db()
-    paper = conn.execute("SELECT uploader_email FROM question_papers WHERE id = %s", (paper_id,)).fetchone()
+    paper = conn.execute("SELECT uploader_email FROM question_papers WHERE id = %s FOR UPDATE", (paper_id,)).fetchone()
     if paper is None:
         conn.close()
         return jsonify({"success": False, "message": "Question paper not found"}), 404
 
-    if uploader_email and paper["uploader_email"] != uploader_email:
+    if not _email_matches_owner(paper["uploader_email"], g.authenticated_user):
         conn.close()
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
@@ -1334,15 +1887,15 @@ def update_question_paper(paper_id):
 
 
 @app.route("/api/question-papers/<int:paper_id>", methods=["DELETE"])
+@require_supabase_auth
 def delete_question_paper(paper_id):
-    uploader_email = request.args.get("uploader_email")
     conn = get_db()
-    paper = conn.execute("SELECT filename, uploader_email FROM question_papers WHERE id = %s", (paper_id,)).fetchone()
+    paper = conn.execute("SELECT filename, uploader_email FROM question_papers WHERE id = %s FOR UPDATE", (paper_id,)).fetchone()
     if paper is None:
         conn.close()
         return jsonify({"success": False, "message": "Question paper not found"}), 404
 
-    if uploader_email and paper["uploader_email"] != uploader_email:
+    if not _email_matches_owner(paper["uploader_email"], g.authenticated_user):
         conn.close()
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
@@ -1370,7 +1923,8 @@ def increment_question_paper_view(paper_id):
     conn.execute("UPDATE question_papers SET view_count = %s WHERE id = %s", (new_count, paper_id))
     if paper["uploader_email"]:
         conn.execute(
-            "UPDATE users SET total_views = COALESCE(total_views, 0) + 1 WHERE email = %s",
+            f"UPDATE users SET total_views = COALESCE(total_views, 0) + 1 "
+            f"WHERE {NORMALIZED_EMAIL_SQL.format(column='email')} = %s",
             (paper["uploader_email"],),
         )
     conn.commit()
@@ -1390,7 +1944,8 @@ def increment_question_paper_download(paper_id):
     conn.execute("UPDATE question_papers SET download_count = %s WHERE id = %s", (new_count, paper_id))
     if paper["uploader_email"]:
         conn.execute(
-            "UPDATE users SET total_downloads = COALESCE(total_downloads, 0) + 1 WHERE email = %s",
+            f"UPDATE users SET total_downloads = COALESCE(total_downloads, 0) + 1 "
+            f"WHERE {NORMALIZED_EMAIL_SQL.format(column='email')} = %s",
             (paper["uploader_email"],),
         )
     conn.commit()
@@ -1411,7 +1966,8 @@ def increment_view(note_id):
         conn.execute("UPDATE notes SET view_count = %s WHERE id = %s", (new_count, note_id))
         if row["uploader_email"]:
             conn.execute(
-                "UPDATE users SET total_views = COALESCE(total_views, 0) + 1 WHERE email = %s",
+                f"UPDATE users SET total_views = COALESCE(total_views, 0) + 1 "
+                f"WHERE {NORMALIZED_EMAIL_SQL.format(column='email')} = %s",
                 (row["uploader_email"],),
             )
         conn.commit()
@@ -1437,7 +1993,8 @@ def increment_download(note_id):
         conn.execute("UPDATE notes SET download_count = %s WHERE id = %s", (new_count, note_id))
         if note["uploader_email"]:
             conn.execute(
-                "UPDATE users SET total_downloads = COALESCE(total_downloads, 0) + 1 WHERE email = %s",
+                f"UPDATE users SET total_downloads = COALESCE(total_downloads, 0) + 1 "
+                f"WHERE {NORMALIZED_EMAIL_SQL.format(column='email')} = %s",
                 (note["uploader_email"],),
             )
         conn.commit()
@@ -1451,4 +2008,3 @@ def increment_download(note_id):
 
 if __name__ == "__main__":
     app.run(debug=True)
-
