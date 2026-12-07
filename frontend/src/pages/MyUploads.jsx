@@ -1,14 +1,17 @@
 import { useEffect, useState } from "react";
 import "../styles/Notes.css";
 import EditNoteModal from "../components/EditNoteModal/EditNoteModal";
+import { useAuth } from "../context/AuthContext";
+import { apiFetch } from "../lib/api";
 
 function MyUploads() {
+  const { user } = useAuth();
   const [notes, setNotes] = useState([]);
   const [questionPapers, setQuestionPapers] = useState([]);
   const [assignments, setAssignments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [userEmail, setUserEmail] = useState("");
+  const userEmail = user?.email || "";
 
   const apiBaseUrl = import.meta.env.VITE_API_BASE_URL;
   const [editNote, setEditNote] = useState(null);
@@ -18,9 +21,9 @@ function MyUploads() {
   const fetchUploads = async (email) => {
     try {
       const [notesResponse, papersResponse, assignmentsResponse] = await Promise.all([
-        fetch(`${apiBaseUrl}/api/notes?uploader_email=${encodeURIComponent(email)}`),
-        fetch(`${apiBaseUrl}/api/question-papers?uploader_email=${encodeURIComponent(email)}`),
-        fetch(`${apiBaseUrl}/api/assignments?uploader_email=${encodeURIComponent(email)}`),
+        apiFetch(`/api/notes?uploader_email=${encodeURIComponent(email)}`),
+        apiFetch(`/api/question-papers?uploader_email=${encodeURIComponent(email)}`),
+        apiFetch(`/api/assignments?uploader_email=${encodeURIComponent(email)}`),
       ]);
 
       if (!notesResponse.ok || !papersResponse.ok || !assignmentsResponse.ok) {
@@ -39,15 +42,14 @@ function MyUploads() {
   };
 
   useEffect(() => {
-    const email = window.localStorage.getItem("userEmail") || "";
-    setUserEmail(email);
-    if (email) {
-      fetchUploads(email);
+    if (userEmail) {
+      setError("");
+      fetchUploads(userEmail);
     } else {
       setError("Please log in to view your uploads.");
       setLoading(false);
     }
-  }, []);
+  }, [userEmail]);
 
   const openPdf = (filename) => {
     window.open(getPdfUrl(filename), "_blank", "noopener,noreferrer");
@@ -68,12 +70,12 @@ function MyUploads() {
 
     try {
       const endpoint = type === "question"
-        ? `${apiBaseUrl}/api/question-papers/${noteId}?uploader_email=${encodeURIComponent(userEmail)}`
+        ? `/api/question-papers/${noteId}?uploader_email=${encodeURIComponent(userEmail)}`
         : type === "assignment"
-          ? `${apiBaseUrl}/api/assignments/${noteId}?uploader_email=${encodeURIComponent(userEmail)}`
-          : `${apiBaseUrl}/api/notes/${noteId}?uploader_email=${encodeURIComponent(userEmail)}`;
+          ? `/api/assignments/${noteId}?uploader_email=${encodeURIComponent(userEmail)}`
+          : `/api/notes/${noteId}?uploader_email=${encodeURIComponent(userEmail)}`;
 
-      const response = await fetch(endpoint, {
+      const response = await apiFetch(endpoint, {
         method: "DELETE",
       });
       const result = await response.json();
@@ -174,14 +176,13 @@ function MyUploads() {
 
   const updateNote = async (noteData) => {
     try {
-      const response = await fetch(`${apiBaseUrl}/api/notes/${noteData.id}`, {
+      const response = await apiFetch(`/api/notes/${noteData.id}`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           ...noteData,
-          uploader_email: userEmail,
         }),
       });
       const result = await response.json();

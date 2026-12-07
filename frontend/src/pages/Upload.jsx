@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import "../styles/Upload.css";
 import CollegeSelect from "../components/CollegeSelect/CollegeSelect";
+import { apiFetch } from "../lib/api";
 
 function Upload() {
   const [uploadType, setUploadType] = useState("notes");
@@ -102,14 +103,9 @@ function Upload() {
     uploadData.append("subject", activeFormData.subject);
     if (uploadType !== "notes") uploadData.append("year", activeFormData.year);
     uploadData.append("pdf", activeFile);
-    const userEmail = window.localStorage.getItem("userEmail");
-    if (userEmail) {
-      uploadData.append("uploader_email", userEmail);
-    }
-
     try {
       const endpoint = uploadType === "notes" ? "upload-note" : uploadType === "question" ? "upload-question-paper" : "upload-assignment";
-      const response = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/${endpoint}`, {
+      const response = await apiFetch(`/api/${endpoint}`, {
         method: "POST",
         body: uploadData,
       });

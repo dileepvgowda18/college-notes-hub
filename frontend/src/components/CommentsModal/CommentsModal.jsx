@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import "./CommentsModal.css";
 import { useAuth } from "../../context/AuthContext";
+import { apiFetch } from "../../lib/api";
 
 export default function CommentsModal({ note, onClose, apiBaseUrl, onCommentChange }) {
   const { user } = useAuth();
@@ -40,10 +41,10 @@ export default function CommentsModal({ note, onClose, apiBaseUrl, onCommentChan
     if (!text.trim()) return showToast("Comment cannot be empty.");
     setSubmitting(true);
     try {
-      const res = await fetch(`${apiBaseUrl}/api/comments`, {
+      const res = await apiFetch("/api/comments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ note_id: note.id, user_email: user.email, user_name: user.name || user.email, comment: text.trim() }),
+        body: JSON.stringify({ note_id: note.id, comment: text.trim() }),
       });
       const body = await res.json();
       if (res.ok && body.success) {
@@ -66,7 +67,7 @@ export default function CommentsModal({ note, onClose, apiBaseUrl, onCommentChan
     if (String(authorEmail) !== String(user.email)) return showToast("Unauthorized");
     setDeleting((pending) => new Set(pending).add(id));
     try {
-      const res = await fetch(`${apiBaseUrl}/api/comments/${id}?user_email=${encodeURIComponent(user.email)}`, { method: "DELETE" });
+      const res = await apiFetch(`/api/comments/${id}`, { method: "DELETE" });
       const body = await res.json();
       if (res.ok && body.success) {
         setComments((prev) => prev.filter((c) => c.id !== id));

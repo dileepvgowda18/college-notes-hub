@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import "../styles/Notes.css";
 import { useAuth } from "../context/AuthContext";
 import CommentsModal from "../components/CommentsModal/CommentsModal";
+import { apiFetch } from "../lib/api";
 
 // Ratings: show average and allow rating from favorites page
 
@@ -24,7 +25,7 @@ function Favorites() {
         return;
       }
       try {
-        const res = await fetch(`${apiBaseUrl}/api/favorites?user_id=${user.id}`);
+        const res = await apiFetch("/api/favorites");
         const data = await res.json();
         if (res.ok) {
           const favs = data.favorites || [];
@@ -70,7 +71,7 @@ function Favorites() {
     const loadMyRatings = async () => {
       if (!user || !user.id) return;
       try {
-        const res = await fetch(`${apiBaseUrl}/api/my-ratings?user_id=${user.id}`);
+        const res = await apiFetch("/api/my-ratings");
         const data = await res.json();
         if (res.ok && data.ratings) {
           const map = {};
@@ -90,10 +91,10 @@ function Favorites() {
     if (ratingPending.has(noteId)) return;
     setRatingPending((pending) => new Set(pending).add(noteId));
     try {
-      const res = await fetch(`${apiBaseUrl}/api/ratings`, {
+      const res = await apiFetch("/api/ratings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_id: user.id, note_id: noteId, rating }),
+        body: JSON.stringify({ note_id: noteId, rating }),
       });
       const body = await res.json();
       if (res.ok && body.success) {
@@ -132,7 +133,7 @@ function Favorites() {
     if (favoritePending.has(noteId)) return;
     setFavoritePending((pending) => new Set(pending).add(noteId));
     try {
-      const res = await fetch(`${apiBaseUrl}/api/favorites/${noteId}?user_id=${user.id}`, { method: "DELETE" });
+      const res = await apiFetch(`/api/favorites/${noteId}`, { method: "DELETE" });
       const body = await res.json();
       if (res.ok && body.success) {
         setFavorites((prev) => prev.filter((n) => n.id !== noteId));

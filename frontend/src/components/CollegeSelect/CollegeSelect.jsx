@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import "./CollegeSelect.css";
 
-const API_BASE_URL = "http://127.0.0.1:5000";
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, "");
 
 function CollegeSelect({ id = "college", value, onChange, customValue, onCustomChange }) {
   const [colleges, setColleges] = useState([]);
@@ -12,6 +12,7 @@ function CollegeSelect({ id = "college", value, onChange, customValue, onCustomC
 
   const fetchColleges = async (query = "") => {
     try {
+      if (!API_BASE_URL) throw new Error("Missing VITE_API_BASE_URL");
       setApiError(false);
       const response = await fetch(`${API_BASE_URL}/api/colleges${query ? `?search=${encodeURIComponent(query)}` : ""}`);
       if (!response.ok) throw new Error("Unable to load colleges");
