@@ -395,15 +395,28 @@ function Register() {
       if (!isActive()) return;
 
       if (!result.ok) {
+        const backendMessage = result.result?.message || result.message;
         const message =
           result.status === 401
-            ? result.message || "The legacy account could not be verified."
+            ? backendMessage === "Confirm your Supabase email before linking your existing account."
+              ? backendMessage
+              : backendMessage === "Authentication required" ||
+                  backendMessage === "Invalid authentication"
+                ? "Your session has expired. Sign in again and retry account linking."
+                : "We couldn't verify the legacy account. Confirm your Supabase email and check that the existing account uses the same email and password."
+            : result.status === 503
+              ? "Account linking is temporarily unavailable. Please try again later."
+              : result.status === 500
+                ? "We couldn't complete account linking due to a server issue. Please try again later."
             : result.status === 409
               ? "The backend could not link this account. The conflict may not be linkable; verify the account details or contact support."
               : result.status === 429
                 ? "Too many linking attempts. Please try again later."
-                : result.result?.message || result.message || "Unable to link the account.";
-        throw new Error(message);
+                : result.status === 400
+                  ? "Check the existing account details and try again."
+                  : "Unable to link the account. Please try again.";
+        setErrors({ form: message });
+        return;
       }
 
       markBootstrapComplete(result.userId);
@@ -411,9 +424,9 @@ function Register() {
       setNeedsBootstrapRetry(false);
       setLegacyPassword("");
       setMessage("Existing account linked successfully.");
-    } catch (error) {
+    } catch {
       if (isActive()) {
-        setErrors({ form: error.message || "Unable to link the account." });
+        setErrors({ form: "Unable to link the account. Please try again." });
       }
     } finally {
       if (isActive()) setLoading(false);
