@@ -330,7 +330,11 @@ class ProfileBootstrapTests(unittest.TestCase):
         })
         with (
             patch.object(api, "get_db", return_value=connection),
-            patch.dict(os.environ, {"RESET_PASSWORD_DEV_MODE": "true"}),
+            patch.dict(os.environ, {
+                "MAIL_SERVER": "smtp.example.invalid",
+                "MAIL_USERNAME": "test@example.invalid",
+                "MAIL_PASSWORD": "test-only",
+            }),
         ):
             response = self.client.post(
                 "/api/forgot-password",
@@ -343,6 +347,31 @@ class ProfileBootstrapTests(unittest.TestCase):
             "message": api.RESET_RESPONSE,
         })
         self.assertEqual(len(connection.calls), 1)
+        self.assertTrue(connection.closed)
+
+    def test_development_mode_cannot_return_reset_url_when_email_delivery_fails(self):
+        api.RESET_REQUESTS.clear()
+        connection = FakeConnection(rows={
+            1: {"id": 902, "password_auth_enabled": True},
+        })
+        with (
+            patch.object(api, "get_db", return_value=connection),
+            patch.object(api, "send_reset_email", return_value=False),
+            patch.dict(os.environ, {
+                "RESET_PASSWORD_DEV_MODE": "true",
+                "MAIL_SERVER": "smtp.example.invalid",
+                "MAIL_USERNAME": "test@example.invalid",
+                "MAIL_PASSWORD": "test-only",
+            }),
+            patch.dict(api.app.config, {"APP_ENV": "development"}),
+        ):
+            response = self.client.post(
+                "/api/forgot-password",
+                json={"email": self.email},
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("development_reset_url", response.get_json())
         self.assertTrue(connection.closed)
 
     def test_password_disabled_users_cannot_use_legacy_reset_token(self):

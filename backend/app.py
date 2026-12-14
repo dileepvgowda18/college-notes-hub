@@ -66,6 +66,10 @@ LEGACY_LINK_AUTH_FAILURE = {
 }
 
 
+def _log_legacy_link_failure(category):
+    app.logger.warning("Legacy account link rejected: category=%s", category)
+
+
 class SupabaseAuthLookupError(Exception):
     pass
 
@@ -929,10 +933,8 @@ def forgot_password():
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
         return jsonify({"success": False, "message": "Please enter a valid email address."}), 400
 
-    dev_setting = os.getenv("RESET_PASSWORD_DEV_MODE")
-    dev_mode = dev_setting.lower() == "true" if dev_setting is not None else app.debug
     mail_configured = all(os.getenv(name) for name in ("MAIL_SERVER", "MAIL_USERNAME", "MAIL_PASSWORD"))
-    if not mail_configured and not dev_mode:
+    if not mail_configured:
         return jsonify({"success": False, "message": "Password reset service is temporarily unavailable."}), 503
 
     now = datetime.utcnow().timestamp()
@@ -968,9 +970,7 @@ def forgot_password():
         delivered = False
 
     response = {"success": True, "message": RESET_RESPONSE}
-    if not delivered and dev_mode:
-        response["development_reset_url"] = reset_url
-    elif not delivered:
+    if not delivered:
         return jsonify({"success": False, "message": "Password reset service is temporarily unavailable."}), 503
     return jsonify(response)
 
@@ -1248,7 +1248,11 @@ def link_legacy_account():
         }), 503
 
     supabase_email = _normalize_email(supabase_user.get("email"))
-    if not supabase_user.get("email_confirmed_at") or not supabase_email:
+    if not supabase_user.get("email_confirmed_at"):
+        _log_legacy_link_failure("supabase_email_unconfirmed")
+        return jsonify(LEGACY_LINK_AUTH_FAILURE), 401
+    if not supabase_email:
+        _log_legacy_link_failure("supabase_email_missing")
         return jsonify(LEGACY_LINK_AUTH_FAILURE), 401
 
     conn = None
@@ -1256,18 +1260,36 @@ def link_legacy_account():
         conn = get_db()
         legacy_users = conn.execute(
             f"""
-            SELECT id, email, password_hash, auth_user_id
+            SELECT id, email, password_hash, auth_user_id, password_auth_enabled
             FROM public.users
             WHERE {NORMALIZED_EMAIL_SQL.format(column='email')} = %s
             FOR UPDATE
             """,
             (legacy_email,),
         ).fetchall()
-        if len(legacy_users) != 1:
+        if not legacy_users:
+            _log_legacy_link_failure("legacy_account_not_found")
+            conn.rollback()
+            return jsonify(LEGACY_LINK_AUTH_FAILURE), 401
+        if len(legacy_users) > 1:
+            _log_legacy_link_failure("multiple_legacy_accounts")
             conn.rollback()
             return jsonify(LEGACY_LINK_AUTH_FAILURE), 401
 
         legacy_user = legacy_users[0]
+        if not legacy_user["password_auth_enabled"]:
+            _log_legacy_link_failure("legacy_password_auth_disabled")
+            conn.rollback()
+            return jsonify(LEGACY_LINK_AUTH_FAILURE), 401
+
+        if (
+            _normalize_email(legacy_user["email"]) != legacy_email
+            or _normalize_email(legacy_user["email"]) != supabase_email
+        ):
+            _log_legacy_link_failure("email_mismatch")
+            conn.rollback()
+            return jsonify(LEGACY_LINK_AUTH_FAILURE), 401
+
         try:
             password_matches = check_password_hash(
                 legacy_user["password_hash"],
@@ -1276,11 +1298,8 @@ def link_legacy_account():
         except (TypeError, ValueError):
             password_matches = False
 
-        if (
-            not password_matches
-            or _normalize_email(legacy_user["email"]) != legacy_email
-            or _normalize_email(legacy_user["email"]) != supabase_email
-        ):
+        if not password_matches:
+            _log_legacy_link_failure("password_mismatch_or_unsupported_hash")
             conn.rollback()
             return jsonify(LEGACY_LINK_AUTH_FAILURE), 401
 
