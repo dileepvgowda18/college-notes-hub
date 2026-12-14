@@ -92,6 +92,7 @@ class LegacyAccountLinkingTests(unittest.TestCase):
             "email": self.legacy_email,
             "password_hash": generate_password_hash(self.password),
             "auth_user_id": None,
+            "password_auth_enabled": True,
         }
         self.supabase_user = {
             "id": self.subject,
@@ -174,46 +175,122 @@ class LegacyAccountLinkingTests(unittest.TestCase):
 
     def test_wrong_password_fails_generically_and_rolls_back(self):
         connection = FakeConnection([[self.user]])
-        with patch.object(api, "get_db", return_value=connection):
+        with (
+            self.assertLogs(api.app.logger, level="WARNING") as logs,
+            patch.object(api, "get_db", return_value=connection),
+        ):
             response = self._post({
                 "legacy_email": self.legacy_email,
                 "password": "wrong password",
             })
 
-        self._assert_generic_auth_failure(response)
+        self._assert_failure_category(
+            response,
+            logs,
+            "password_mismatch_or_unsupported_hash",
+        )
         self.assertEqual(connection.rollback_count, 1)
         self.assertFalse(connection.committed)
         self.assertTrue(connection.closed)
 
     def test_unknown_email_fails_generically_and_rolls_back(self):
         connection = FakeConnection([[]])
-        with patch.object(api, "get_db", return_value=connection):
+        with (
+            self.assertLogs(api.app.logger, level="WARNING") as logs,
+            patch.object(api, "get_db", return_value=connection),
+        ):
             response = self._post({
                 "legacy_email": "unknown@example.invalid",
                 "password": self.password,
             })
 
-        self._assert_generic_auth_failure(response)
+        self._assert_failure_category(response, logs, "legacy_account_not_found")
+        self.assertEqual(connection.rollback_count, 1)
+        self.assertTrue(connection.closed)
+
+    def test_multiple_matching_accounts_fail_generically(self):
+        duplicate_user = {**self.user, "id": 74}
+        connection = FakeConnection([[self.user, duplicate_user]])
+        with (
+            self.assertLogs(api.app.logger, level="WARNING") as logs,
+            patch.object(api, "get_db", return_value=connection),
+        ):
+            response = self._post()
+
+        self._assert_failure_category(response, logs, "multiple_legacy_accounts")
         self.assertEqual(connection.rollback_count, 1)
         self.assertTrue(connection.closed)
 
     def test_supabase_email_mismatch_fails_generically(self):
         self.supabase_user["email"] = "different@example.invalid"
         connection = FakeConnection([[self.user]])
-        with patch.object(api, "get_db", return_value=connection):
+        with (
+            self.assertLogs(api.app.logger, level="WARNING") as logs,
+            patch.object(api, "get_db", return_value=connection),
+        ):
             response = self._post()
 
-        self._assert_generic_auth_failure(response)
+        self._assert_failure_category(response, logs, "email_mismatch")
         self.assertEqual(connection.rollback_count, 1)
         self.assertTrue(connection.closed)
 
     def test_unconfirmed_supabase_email_fails_without_database_access(self):
         self.supabase_user["email_confirmed_at"] = None
-        with patch.object(api, "get_db") as get_db:
+        with (
+            self.assertLogs(api.app.logger, level="WARNING") as logs,
+            patch.object(api, "get_db") as get_db,
+        ):
             response = self._post()
 
-        self._assert_generic_auth_failure(response)
+        self._assert_failure_category(response, logs, "supabase_email_unconfirmed")
         get_db.assert_not_called()
+
+    def test_missing_supabase_email_fails_with_safe_diagnostic(self):
+        self.supabase_user["email"] = None
+        with self.assertLogs(api.app.logger, level="WARNING") as logs, patch.object(
+            api,
+            "get_db",
+        ) as get_db:
+            response = self._post()
+
+        self._assert_failure_category(response, logs, "supabase_email_missing")
+        get_db.assert_not_called()
+
+    def test_password_disabled_accounts_cannot_be_linked(self):
+        self.user["password_auth_enabled"] = False
+        connection = FakeConnection([[self.user]])
+        with (
+            self.assertLogs(api.app.logger, level="WARNING") as logs,
+            patch.object(api, "get_db", return_value=connection),
+            patch.object(api, "check_password_hash") as check_hash,
+        ):
+            response = self._post()
+
+        self._assert_failure_category(response, logs, "legacy_password_auth_disabled")
+        check_hash.assert_not_called()
+        self.assertEqual(connection.rollback_count, 1)
+        self.assertTrue(connection.closed)
+
+    def test_unsupported_password_hash_fails_with_same_safe_category(self):
+        connection = FakeConnection([[self.user]])
+        with (
+            self.assertLogs(api.app.logger, level="WARNING") as logs,
+            patch.object(api, "get_db", return_value=connection),
+            patch.object(
+                api,
+                "check_password_hash",
+                side_effect=ValueError("unsupported hash format"),
+            ),
+        ):
+            response = self._post()
+
+        self._assert_failure_category(
+            response,
+            logs,
+            "password_mismatch_or_unsupported_hash",
+        )
+        self.assertEqual(connection.rollback_count, 1)
+        self.assertTrue(connection.closed)
 
     def test_already_linked_to_same_uuid_returns_safe_success(self):
         self.user["auth_user_id"] = self.subject
@@ -423,6 +500,15 @@ class LegacyAccountLinkingTests(unittest.TestCase):
         self.assertNotIn(self.legacy_email, response.get_data(as_text=True))
         self.assertNotIn(self.password, response.get_data(as_text=True))
         self.assertNotIn(self.user["password_hash"], response.get_data(as_text=True))
+
+    def _assert_failure_category(self, response, logs, category):
+        self._assert_generic_auth_failure(response)
+        output = "\n".join(logs.output)
+        self.assertIn(f"category={category}", output)
+        self.assertNotIn(self.legacy_email, output)
+        self.assertNotIn(self.password, output)
+        self.assertNotIn(self.user["password_hash"], output)
+        self.assertNotIn(category, response.get_data(as_text=True))
 
 
 if __name__ == "__main__":
