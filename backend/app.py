@@ -6,6 +6,7 @@ import secrets
 import smtplib
 import threading
 import time
+import unicodedata
 from io import BytesIO
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -848,17 +849,57 @@ def upload_note():
     })
 
 
+MAX_NAME_LENGTH = 200
+_ALLOWED_NAME_PUNCTUATION = {" ", "-", "\u2010", "'", "\u2019"}
+
+
+def validate_name(raw_name):
+    """Trim and validate a user's full name. Returns `(trimmed_name, error_message)`."""
+    if not isinstance(raw_name, str):
+        return "", "Full name is required."
+
+    trimmed = raw_name.strip()
+    if not trimmed:
+        return "", "Full name is required."
+
+    if len(trimmed) > MAX_NAME_LENGTH:
+        return trimmed, f"Full name must be {MAX_NAME_LENGTH} characters or fewer."
+
+    if any(ch.isdigit() for ch in trimmed):
+        return trimmed, "Name can't contain numbers."
+
+    has_letter = False
+    for ch in trimmed:
+        category = unicodedata.category(ch)
+        if category.startswith("L"):
+            has_letter = True
+        elif category.startswith("M") or ch in _ALLOWED_NAME_PUNCTUATION:
+            continue
+        else:
+            return trimmed, "Name can only contain letters, spaces, hyphens, and apostrophes."
+
+    if not has_letter:
+        return trimmed, "Name must contain at least one letter."
+
+    return trimmed, ""
+
+
 @app.route("/api/register", methods=["POST"])
 def register():
     data = request.get_json(silent=True) or {}
-    name = data.get("name", "").strip()
+    name, name_error = validate_name(data.get("name"))
     email = _normalize_email(data.get("email", ""))
-    college = data.get("college", "").strip()
-    department = data.get("department", "").strip()
-    semester = data.get("semester", "").strip()
-    password = data.get("password", "")
+    college = data.get("college", "").strip() if isinstance(data.get("college"), str) else ""
+    department = data.get("department", "").strip() if isinstance(data.get("department"), str) else ""
+    semester = data.get("semester", "").strip() if isinstance(data.get("semester"), str) else ""
+    password = data.get("password", "") if isinstance(data.get("password"), str) else ""
 
-    if not name or not email or not password:
+    if name_error:
+        if not name and (not email or not password):
+            return jsonify({"success": False, "message": "Name, email and password are required"}), 400
+        return jsonify({"success": False, "message": name_error}), 400
+
+    if not email or not password:
         return jsonify({"success": False, "message": "Name, email and password are required"}), 400
 
     conn = None
@@ -1018,20 +1059,25 @@ def reset_password():
 
 def _validate_bootstrap_profile(data):
     allowed_fields = {"name", "college", "department", "semester"}
+    default_error = "Only a valid name, college, department, and semester may be provided."
     if not isinstance(data, dict) or set(data) - allowed_fields or "name" not in data:
-        return None
+        return None, default_error
 
-    profile = {}
-    limits = {"name": 200, "college": 200, "department": 120, "semester": 32}
+    name, name_error = validate_name(data.get("name"))
+    if name_error:
+        return None, name_error
+
+    profile = {"name": name}
+    limits = {"college": 200, "department": 120, "semester": 32}
     for field, limit in limits.items():
         value = data.get(field, "")
         if not isinstance(value, str):
-            return None
+            return None, default_error
         value = value.strip()
-        if len(value) > limit or (field == "name" and not value):
-            return None
+        if len(value) > limit:
+            return None, default_error
         profile[field] = value or None
-    return profile
+    return profile, ""
 
 
 def _bootstrap_conflict():
@@ -1044,11 +1090,11 @@ def _bootstrap_conflict():
 @app.route("/api/auth/bootstrap", methods=["POST"])
 @require_supabase_jwt
 def bootstrap_supabase_user():
-    profile = _validate_bootstrap_profile(request.get_json(silent=True))
+    profile, profile_error = _validate_bootstrap_profile(request.get_json(silent=True))
     if profile is None:
         return jsonify({
             "success": False,
-            "message": "Only a valid name, college, department, and semester may be provided.",
+            "message": profile_error,
         }), 400
 
     auth_user_id = g.supabase_claims["sub"]
