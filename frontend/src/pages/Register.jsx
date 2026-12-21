@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { apiFetch } from "../lib/api";
 import { supabase } from "../lib/supabase";
+import { validateName } from "../lib/validation";
 import "../styles/Auth.css";
 
 const bootstrapStateKey = Symbol.for("college-notes-hub.bootstrap-state");
@@ -72,8 +73,8 @@ function getBootstrapProfile(user) {
 }
 
 function validateBootstrapProfile(profile) {
-  if (!profile.name) return "Full name is required to complete account setup.";
-  if (profile.name.length > 200) return "Full name must be 200 characters or fewer.";
+  const nameValidation = validateName(profile.name);
+  if (!nameValidation.valid) return nameValidation.error;
   if (!profile.college) return "College name is required to complete account setup.";
   if (profile.college.length > 200) return "College name must be 200 characters or fewer.";
   if (!profile.department) return "Department is required to complete account setup.";
@@ -230,6 +231,16 @@ function Register() {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
 
+    if (name === "name") {
+      if (!value.trim()) {
+        setErrors((prev) => (prev.name ? { ...prev, name: "" } : prev));
+      } else {
+        const result = validateName(value);
+        setErrors((prev) => ({ ...prev, name: result.valid ? "" : result.error }));
+      }
+      return;
+    }
+
     if (errors[name]) {
       setErrors((prev) => ({ ...prev, [name]: "" }));
     }
@@ -243,10 +254,9 @@ function Register() {
     setNeedsLegacyLink(false);
     const nextErrors = {};
 
-    if (!formData.name.trim()) {
-      nextErrors.name = "Full name is required.";
-    } else if (formData.name.trim().length > 200) {
-      nextErrors.name = "Full name must be 200 characters or fewer.";
+    const nameValidation = validateName(formData.name);
+    if (!nameValidation.valid) {
+      nextErrors.name = nameValidation.error;
     }
 
     if (!formData.email.trim()) {
@@ -291,7 +301,7 @@ function Register() {
     const lifecycle = lifecycleRef.current;
     const isActive = () => lifecycleRef.current === lifecycle;
     const profile = {
-      name: formData.name.trim(),
+      name: nameValidation.value,
       college: formData.college.trim(),
       department: formData.department,
       semester: formData.semester,
@@ -453,9 +463,10 @@ function Register() {
               placeholder="Enter your full name"
               value={formData.name}
               maxLength={200}
+              aria-invalid={Boolean(errors.name)}
               onChange={handleChange}
             />
-            {errors.name && <span className="auth-error">{errors.name}</span>}
+            {errors.name && <span className="auth-error" role="alert">{errors.name}</span>}
           </div>
 
           <div className="auth-field">

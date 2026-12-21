@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { apiFetch } from "../lib/api";
 import { supabase } from "../lib/supabase";
+import { validateName } from "../lib/validation";
 import "../styles/Auth.css";
 
 const bootstrapStateKey = Symbol.for("college-notes-hub.bootstrap-state");
@@ -72,8 +73,8 @@ function getBootstrapProfile(user) {
 }
 
 function validateBootstrapProfile(profile) {
-  if (!profile.name) return "Full name is required to complete account setup.";
-  if (profile.name.length > 200) return "Full name must be 200 characters or fewer.";
+  const nameValidation = validateName(profile.name);
+  if (!nameValidation.valid) return nameValidation.error;
   if (!profile.college) return "College name is required to complete account setup.";
   if (profile.college.length > 200) return "College name must be 200 characters or fewer.";
   if (!profile.department) return "Department is required to complete account setup.";
